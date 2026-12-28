@@ -25,11 +25,10 @@ temporal_pooling:
 This starts temporal pooling after sequence memory has had 1000 timesteps to
 learn.
 
-For the current word-row Layer 1 config, use
-`sequence_memory.cells_per_column: 6` and
-`sequence_memory.activation_threshold: 4`. Four cells per column left familiar
-branching sequences with too few cell contexts. An activation threshold of `6`
-missed familiar transitions. A threshold of `3` predicted too many cells.
+The delayed profile uses four cells per column and `activation_threshold: 4`.
+Do not copy its learning rates into the always-on profile without testing.
+`word_rows_2layer_text.yaml` uses four cells, `activation_threshold: 8`,
+distinct targets, learning cells as context and `prev_predict_proximal_scale: 0.1`.
 
 ## Terms Used In This Guide
 
@@ -120,22 +119,22 @@ A predictive cell always has an active distal segment at the time it was
 predicted; that is the only way a cell becomes predictive. No separate segment
 check is made.
 
-The increase for each currently active proximal input is:
+The maximum increase is `spatial_permanence_inc * prev_predict_proximal_scale`.
 
-```text
-spatial_permanence_inc * prev_predict_proximal_scale
-```
+- Full increase: a correctly predicted cell in the column became newly active
+  at `t-1`. It was inactive at `t-2` and the column did not burst at `t-1`.
+- Half increase: all other predicted losses. A carried win, a burst or a
+  prediction without a win does not confirm a new transition.
 
-This update does not use the number of predictive cells. Values below `1.0`
-reduce the base increase. Values above `1.0` increase it.
+For the delayed profile this gives `0.06` or `0.03` per active input. For
+the always-on profile it gives `0.012` or `0.006`. The number of predictive
+cells does not multiply the increase. There is no new setting.
 
 This is the setting that makes one column win for several inputs in a learned
 sequence. The conditions it checks are the same ones the active-cells stage
 checks when a column becomes active: a cell predictive at `t-1` with an active
-segment at `t-1` means that cell alone activates; otherwise every cell
-activates and the column bursts. So when the proximal change later makes the
-column win for input C in the same context, the prediction that caused the
-change is also the one that stops the burst.
+segment at `t-1` activates. If no cell qualifies, every cell activates and the
+column bursts. The prediction must still exist when the column wins.
 
 Using any other prediction, for example one made at `t` (which forecasts
 `t+1`), teaches the column an input it was not predicted for. The column later
@@ -161,8 +160,11 @@ Forward extension starts as soon as TP segments exist. Backward extension
 starts once adjacent inputs share pooled cells, so it grows as pooling
 spreads. No separate forward setting is needed.
 
-Two limits apply:
+Three limits apply:
 
+- TP cannot change segments claimed by sequence memory. If the cell has no
+  slot left for a pooling segment, raising the distal learning rate cannot
+  create one. The correctly predicted win still counts for proximal learning.
 - Sequence learning punishes a segment that predicted a cell which did not
   become active. The prediction this setting uses is exactly that case. The
   prediction must survive long enough for proximal permanence to cross
@@ -172,6 +174,8 @@ Two limits apply:
   `prev2` context, which predict a column for the step after the input it just
   won. With `temporal_pooling.sequence_permanence_inc` at `0.0` this setting
   has almost nothing to act on.
+
+### Distal learning rates
 
 - `sequence_permanence_inc`: distal TP learning rate. This controls how quickly
   new distal connections become strong enough to predict a cell. This should
@@ -224,10 +228,8 @@ Bad signs:
   the early predictions this path needs.
 - `true_burst_fraction` rises while `new_true_burst_causes` reports
   `no_prev_prediction`: a column is winning for an input it was not predicted
-  for. With `prev_predict_proximal_scale` this means the prediction that
-  authorized the proximal change was lost before the column won. Check that
-  `temporal_pooling.sequence_permanence_inc` is well above
-  `sequence_memory.permanence_dec`, then reduce `spatial_permanence_inc`.
+  for. Check whether the context changed or a segment lost support. The
+  burst record alone does not distinguish these causes.
 - A small set of columns wins for unrelated inputs:
   `spatial_permanence_inc` or `prev_predict_proximal_scale` may be too high, or
   spatial learning had already collapsed before temporal pooling started.
@@ -238,19 +240,22 @@ Bad signs:
 ## Current Caveat
 
 Both proximal updates require a prediction backed by an active distal segment.
-The `prev_predict_proximal_scale` update uses the same evidence as the burst
-gate, so a later win in the same context does not burst. It cannot guarantee
-that the context is the same every time the column wins. If the same input
-appears in another context, the column can win there without a prediction and
-burst.
+The prediction can disappear before the column wins. The input can also
+recur in a different context. Either can cause a burst.
 
-`active_segs_time` stores one timestamp per segment. If a segment is active at
-both `t-1` and `t`, the `t-1` timestamp is overwritten before the temporal
-pooler runs, and the `prev_predict` update does not fire for that cell on that
-timestep.
+`active_segs_time` stores only the latest activation per segment. The pooler
+checks the two predictive-cell timestamps instead. A segment firing again at
+`t` does not erase evidence of its prediction at `t-1`.
 
-Do not tune for the largest learning rates. Tune for all three results:
+In the three-sentence test (seed 123, order 42, 60 passes), increasing
+`prev_predict_proximal_scale` from `0.1` to `0.5` raised Layer 1 bursting
+from 3.6% to 15.4%. Correct endings two words ahead fell from 13/15 to 9/15.
+The delayed profile is a different experiment.
+
+Check all four results after both short and extended training:
 
 1. Some columns win across several positions in one learned sequence.
 2. Unrelated sequences use different columns.
 3. Familiar inputs cause few bursts.
+4. The layer predicts the next pattern before it starts. Compare this with
+   simply carrying the current winners forward.

@@ -1,47 +1,35 @@
 # Temporal Pooling And Bursting
 
-This note explains the Layer 1 bursting issue seen while investigating
-temporal pooling in `chat_htm`, what appears to cause it, where to look in the
-code, and how to test it.
+## Two ways to cause a burst
 
-## Short Summary
+1. Proximal learning makes a column win for an input before any cell predicts
+   it. The old rule used the wrong timestep. The current rule uses the
+   prediction made at `t-1` for `t`.
+2. Distal pooling changes or replaces a segment that sequence memory needs.
+   The column can still win, but it loses the prediction. This failure appeared
+   after extended training, even when enabling pooling caused no spike.
 
-The symptom is: enabling temporal pooling can increase column bursting in Layer
-1 instead of smoothly improving temporal stability.
+### What isolated the second failure?
 
-Current status: this is improved but not fully fixed. TP proximal learning is
-now constrained by local distal evidence, and TP can strengthen real proximal
-permanences for predicted columns. We still see some Layer 1 bursting with
-temporal pooling enabled, so the remaining work is tuning and diagnosis rather
-than declaring the issue solved.
+We trained on three shuffled sentences for 20 passes, then continued to 60.
+We changed only which temporal pooling (TP) updates could write after pass 20.
+Normal spatial and sequence learning continued. We measured the mean fraction
+of Layer 1 winners that burst over the next 75 words, including carried bursts.
+Network seed: 123. Training order: 42. Scoring order: 43.
 
-Headless true-burst diagnostics show that the current repeated-sequence failure
-mode is mostly **no previous prediction** for newly bursting Layer 1 columns.
-The column had no cell that was predictive at `t-1`, so it burst. Proximal TP
-can make a column win before distal sequence memory predicts it.
+- Old rule: about 81% burst. Stopping proximal TP updates alone still gave 81%.
+- Stopping distal TP writes instead reduced bursting to about 1%, but Layer 1
+  ranked only 5/15 endings correctly two words ahead.
+- Protecting sequence segments and reducing the credit for some missed wins
+  kept both updates on. Bursting fell to 3.6%. The two-word score rose from
+  0/15 to 13/15. Carrying the current winners forward scored 0/15.
 
-The main cause was in the proximal update itself. It learned an input using a
-prediction made for a different timestep. It now uses only the prediction made
-at `t-1` for `t`, which is what the active-cells stage checks before deciding
-whether a column bursts. See "Implemented Fixes" item 5.
+This fixes the training collapse in this case. It does not solve all prediction
+errors. After the animal, the model predicted the right pooled suffix only
+1/15 times. After seeing the suffix, it recognised it 15/15 times. The
+representations were distinguishable. The forecast was poor.
 
-The reference delayed config uses a single runtime override with
-active-predict reinforcement plus a moderate `prev_predict` update.
-Layer 1 also uses `sequence_memory.cells_per_column: 6` and
-`sequence_memory.activation_threshold: 4`. Four cells per column left familiar
-branching transitions under-represented; threshold `6` left familiar transitions
-under-predicted, while threshold `3` produced too much multi-cell predictive
-activity.
-
-The main reason is that a column only avoids bursting when a cell was both:
-
-- predictive at `t-1`
-- backed by an active sequence segment at `t-1`
-
-Temporal pooling interferes with that because it updates the same proximal
-permanence tensor already used by spatial learning, so TP can make columns win
-inhibition before distal sequence structure is strong enough to support
-non-bursting predictions.
+### Local checks
 
 The current calculator applies local safeguards:
 
@@ -79,8 +67,8 @@ Several local fixes are now in place.
 
    `TemporalPoolerCalculator::update_proximal()` is now the runtime proximal
    TP update. It consumes active-predict support recorded by the preceding
-   `update_distal()` call, plus current predictive-cell and active-segment
-   state, before changing proximal permanence.
+   `update_distal()` call, plus predictive-cell timestamps, before changing
+   proximal permanence.
 
    This keeps high `temporal_pooling.spatial_permanence_inc` values from being
    a generic spatial-learning shortcut. TP proximal learning only reinforces
@@ -133,15 +121,29 @@ No global burst-rate rule or layer-wide normalization was added.
 
    When a column becomes active, `ActiveCellsCalculator` looks for the same
    `t-1` prediction. If a cell in the column was predictive at `t-1` (and so
-   had an active segment at `t-1`), only that cell activates. Otherwise every
-   cell activates: the column bursts. So when the proximal change later makes
-   the column win for this input in the same context, the prediction that
-   caused the change is also the prediction that stops the burst.
+   had an active segment at `t-1`), the predicted cells activate. Otherwise
+   every cell activates: the column bursts.
 
    A proximal update that uses any other evidence, such as prediction at `t`
    (which forecasts `t+1`), teaches the column an input it was never predicted
    for. When the column later wins that input, no cell was predictive at
    `t-1`, and the column bursts. That is the `no_prev_prediction` burst.
+
+6. **Protect sequence segments.**
+
+   Sequence memory marks each slot it selects during a burst. TP skips those
+   slots for both reinforcement and replacement, even if they have never
+   fired. If none remain, TP skips that cell's distal write. This preserves
+   sequence learning without adding slots. It also limits pooling when a
+   cell has no spare slots.
+
+7. **Give a new predicted win more weight.**
+
+   A predicted column that loses at `t` gets the full proximal increase if a
+   correctly predicted cell became newly active in it at `t-1`. Otherwise it
+   gets half. A burst or a carried win cannot earn the full increase.
+   Requiring a past success on the same segment before allowing any learning
+   left both pools empty in the fixed-order replay.
 
 ## Why Bursting Happens
 
@@ -218,13 +220,9 @@ Important supporting code paths:
     `t`
 - Because TP proximal is now trust-gated, stronger TP settings can be explored
   with less risk of immediately reintroducing Layer 1 burst spikes.
-- If `new_true_burst_causes` reports `no_prev_prediction`, a column won for an
-  input it was not predicted for. With the `prev_predict` path this means the
-  prediction that authorized the proximal change did not survive until the
-  column won. Sequence learning punishes a segment that predicted a cell which
-  did not activate, and the `prev_predict` path learns from exactly those
-  predictions. Check that `temporal_pooling.sequence_permanence_inc` is well
-  above `sequence_memory.permanence_dec` before lowering the proximal settings.
+- `no_prev_prediction` means a winning column had no prediction. It does not
+  tell us why. Check for a change of context, loss of distal support or a
+  change of winners before adjusting learning rates.
 - The `prev_predict` path needs candidate columns: columns predicted at `t-1`
   that lose at `t`. In a well-learned sequence, sequence memory alone produces
   almost none, because its predictions are correct. The candidates come from
@@ -251,9 +249,11 @@ Layer 1 temporal pooling is enabled at timestep 1000 with:
 - `prev_predict_proximal_scale: 0.5`
 - moderate TP distal learning
 
-Layer 1 also uses six cells per column and sequence-memory
-`activation_threshold: 4` so learned distal segments can predict familiar
-word-row transitions without becoming overly broad.
+The delayed profile uses four cells per column and `activation_threshold: 4`.
+On two alternating sentences, Layer 1 retained 5.8% of winners before the
+switch and 55% over words 1901–2000. Bursting averaged 1.25% over the first
+100 words after the switch and 2.58% over the last 100. These measurements
+include transitions between sentences. The input has no boundary markers.
 
 Generic `HTMLayerConfig` defaults now also bias toward safer TP startup
 (`temp_sequence_permanence_inc > temp_spatial_permanence_inc`).
@@ -277,6 +277,10 @@ The main regression coverage is in:
 
 Relevant tests:
 
+- `TextHTMIntegration.DelayedProfilePoolsWithoutSustainedBursting`
+  - uses the shipped override and checks retention as well as bursting
+- `TextHTMIntegration.ExtendedPoolingKeepsTwoStepPredictions`
+  - checks the 60-pass result against carrying the current winners forward
 - `TextHTMIntegration.RuntimeEnableTemporalPoolingDoesNotSpikeLayer1Bursting`
   - keeps the original diagnostic scenario where TP is applied at runtime
 - `TextHTMIntegration.AlwaysOnTemporalPoolingDoesNotRaiseLayer1BurstingVsNoTP`
@@ -304,6 +308,7 @@ Run them with:
 
 ```bash
 cmake --build build --target chat_htm_tests
+./build/chat_htm_tests --gtest_filter='*DelayedProfilePools*:*ExtendedPooling*'
 ./build/chat_htm_tests --gtest_filter=TextHTMIntegration.RuntimeEnableTemporalPoolingDoesNotSpikeLayer1Bursting:TextHTMIntegration.AlwaysOnTemporalPoolingDoesNotRaiseLayer1BurstingVsNoTP
 ```
 
@@ -334,33 +339,20 @@ When investigating this issue again, check:
 - the bursting fraction of winning columns alongside the pooling number; high
   pooling with high bursting is not evidence of temporal pooling
 
-## Future Work
+## Open problems
 
-Future improvements should focus on making temporal learning stronger without
-reintroducing burst spikes while keeping the state model easy to inspect.
-
-Open items, in order:
-
-1. A continuing column that is bursting stays bursting until it loses
-   inhibition. Let it leave the bursting state when one of its cells was
-   segment-backed predictive at `t-1`. This changes `ActiveCellsCalculator`
-   and affects every test, so it needs its own measurement.
-2. `temp_spatial_permanence_inc = 1.0` sets permanence to `1.0` in one update.
-   That is assignment, not learning. Lower values spread pooling across more
-   columns, each winning a run of several positions, instead of a few columns
-   winning every position.
-3. Tune `temporal_pooling.sequence_permanence_inc` against
-   `sequence_memory.permanence_dec` together. The `prev_predict` path only has
-   candidates while the TP distal prediction survives sequence-learning
-   punishment.
-4. Sequence memory never prunes a second correctly predicting cell in the same
-   column. Both are activated and both are reinforced. This is why many
-   columns show more than one predictive cell on a single repeating sequence.
-
-Avoid adding another persistent synapse-like trace unless this simpler local
-permanence update proves insufficient.
-
-Do not treat the current implementation as a final bursting fix. It narrows when
-TP proximal learning is allowed to change shared proximal permanence, but config
-tuning still needs to balance stronger temporal pooling against remaining Layer
-1 bursting.
+1. **The column score gets worse closer to the ending.** After 60 passes
+   it drops from 13/15 after “likes” to 9/15 after “warm”. Four wrong
+   choices and two ties account for the six misses. In a separate check,
+   matching predicted cells against each ending's learning cells instead
+   scored 7/15 and 11/15. Cell identity helped at “warm” but hurt at
+   “likes”. Changing the decoder alone would trade one error for another.
+2. **Four short sentences still fail.** After 20 passes Layer 0 tied on
+   all 20 endings. Layer 1 scored 6/20 with 25.8% bursting. Layer 0 has
+   pooling off, so changing Layer 1 cannot fix the first failure.
+3. **Protected slots can run out.** Count how often a cell has no slot
+   available for pooling before increasing the network size. A slot claimed
+   by sequence memory stays reserved even if it stops firing.
+4. **A continuing burst lasts until the column loses inhibition.** A new
+   prediction during a burst can come from the burst itself. Do not clear
+   the burst flag just to improve the score.

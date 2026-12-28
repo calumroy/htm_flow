@@ -38,6 +38,12 @@ Temporal pooling does not produce a separate output tensor. It changes existing
 proximal and distal synapses. These changes affect which columns and cells
 become active on later timesteps.
 
+The aim is to predict the next **pattern**, even when it spans several inputs.
+The predictor still runs one step ahead. If the next pattern has stable
+winners, predicting those winners can identify more than the next input.
+That does not predict the order of every input in the pattern. Test the
+forecast before the pattern starts, then check which pool actually formed.
+
 ## HTM Terms
 
 This section defines the terms used in this document.
@@ -190,6 +196,7 @@ The temporal pooler uses state produced by earlier layer stages:
 - Current and previous active-cell timestamps.
 - Current and previous predictive-cell timestamps.
 - The last active timestep for each distal segment.
+- The segments sequence memory has claimed, even if they have never fired.
 - Current and previous bursting-column timestamps.
 - Distal synapses between cells.
 - Current potential proximal inputs for each column.
@@ -199,6 +206,7 @@ The temporal pooler uses state produced by earlier layer stages:
 It also stores:
 
 - Whether each column has active-predict support.
+- When a correctly predicted cell last became newly active in each column.
 - Recent learning-cell entry events.
 
 ## Processing Steps
@@ -220,13 +228,12 @@ Step 1: Update distal state (`update_distal`)
 2. Build `prev2`: the cells new TP synapses will connect to.
 3. Find active-predict cells: predicted at `t-1`, active at `t`, column not
    bursting.
-4. For each active-predict cell, reinforce its best segment onto `prev2` or
-   overwrite its least recently used segment with synapses onto `prev2`.
-5. Count active-predict cells per column for Step 2.
+4. Reinforce or replace a segment only if sequence memory has not claimed it.
+5. Record which columns had a correct prediction and which had a new win.
 
 Step 2: Update proximal permanence (`update_proximal`)
 
-1. Active-predict update: columns with a count from Step 1.5 gain permanence
+1. Active-predict update: columns with support from Step 1.5 gain permanence
    to the current input.
 2. Prev-predict update: columns predicted at `t-1` that did not win at `t`
    gain permanence to the current input.
@@ -308,8 +315,14 @@ authorize temporal-pooling learning.
 
 #### 4. Reinforce or create a distal segment
 
-For each active-predict cell, the pooler finds the segment with the strongest
-match to the `prev2` context.
+Sequence memory and temporal pooling share the same distal segments. Sequence
+memory gets first choice. A non-negative `learn_segs_time` marks a slot that
+sequence memory selected during a burst. The pooler skips that slot for both
+matching and replacement. A segment can be learning before it first fires,
+so `active_segs_time` alone cannot identify a free slot.
+
+For each active-predict cell, the pooler finds the strongest match to `prev2`
+among the remaining slots.
 
 If a matching segment exists:
 
@@ -320,14 +333,15 @@ If a matching segment exists:
 
 If no matching segment exists:
 
-- The least recently used segment is selected.
+- The pooler selects the remaining segment that fired least recently.
 - Its synapses are replaced with connections to `prev2` cells.
+- If no slot remains, the cell skips the distal update. It still counts
+  towards proximal support. Sequence memory can reclaim a pooling slot later.
 
-#### 5. Count active-predict support by column
+#### 5. Record support by column
 
-The pooler counts how many active-predict cells each column contains.
-
-The proximal update uses this count.
+One matching cell is enough. If an active-predict cell was inactive at `t-1`,
+the pooler also records `t` as a new predicted win for the column.
 
 ### Step 2: Update Proximal Permanence
 
@@ -382,11 +396,16 @@ t:   the column does not win for input C
      reinforce that column's proximal synapses to input C
 ```
 
-The permanence increase is:
+The maximum increase is:
 
 ```text
 spatial_permanence_inc * prev_predict_proximal_scale
 ```
+
+Apply the full increase if the column had a new predicted win at `t-1`.
+Otherwise apply half. A new win confirms a transition. A carried winner
+does not. The smaller update still lets a predicted column learn a new input
+without requiring it to win that input first. The check is per column.
 
 This is the path that makes one column win across changing inputs in a
 sequence.
@@ -461,7 +480,8 @@ Example:
 spatial_permanence_inc = 0.12
 prev_predict_proximal_scale = 0.5
 
-increase = 0.12 * 0.5 = 0.06
+after a new predicted win = 0.12 * 0.5 = 0.06
+otherwise                = 0.12 * 0.5 / 2 = 0.03
 ```
 
 This setting is required for column-level pooling across changing inputs.
@@ -487,8 +507,8 @@ For a sequence A, B, C:
   for A. The segment then fires at A and predicts the column for B. The
   column loses B and learns B.
 
-Both occur in practice. Forward firings are slightly more common. Backward
-firings increase as pooling spreads.
+The rule does not require a previous win. A column can still learn in either
+direction.
 
 ### `sequence_permanence_inc`
 
@@ -524,7 +544,8 @@ Too few cells can merge unrelated contexts.
 
 ### `max_segments_per_cell`
 
-More segments let one cell learn more temporal contexts.
+More segments let one cell learn more temporal contexts. If sequence memory
+claims every slot, the pooler cannot grow a new segment on that cell.
 
 ### `max_synapses_per_segment`
 
@@ -612,12 +633,9 @@ Layer 1 also uses `desired_local_activity: 3` and `max_segments_per_cell: 4`.
 
 The test measures column pooling (fraction of winning columns at `t-1` still
 winning at `t`) and, separately, the fraction of winning columns that are
-bursting. Measured: Layer 1 column pooling `1.0` with burst fraction `0.0`;
-Layer 0 column pooling `0.22`. The same six Layer 1 columns win every position.
-For one sequence with nothing else to distinguish, that is the maximum. The
-same profile on several sequences would need a lower `prev_predict` or
-`spatial_permanence_inc` so that different sequences keep different pooled
-sets.
+bursting. Layer 1 retained 75.2% of its winners with no bursts. Layer 0
+retained 21.7%. The previous rule retained 100% in Layer 1: the same columns
+won every position. This test checks stability, not separation.
 
 ## How To Recognise Correct Temporal Pooling
 
@@ -656,9 +674,8 @@ ABCD: no input overlap with EFGH
 CDEF: shares C,D with ABCD and E,F with EFGH
 ```
 
-The measurements below were taken with the old `post_active` path. The
-`prev_predict` path adds permanence in the same amount for each firing, so the
-same trade-off applies. The exact numbers have not been re-measured.
+The measurements below used the old `post_active` path. They illustrate the
+failure, not the performance of the current rule.
 
 With `spatial_permanence_inc=0.12` and
 `post_active_proximal_scale=5.0`, one post-active update adds `0.60`
@@ -812,7 +829,8 @@ A column counts as pooled if it wins at least twice in the same window.
 Overlap is the number of shared pooled columns divided by the size of the
 smaller pool.
 
-With learning cells as context and seeds 123–127:
+Before protecting sequence segments and weighting new wins, with learning
+cells as context and seeds 123–127:
 
 - After 40 cycles in fixed order, A and B shared one or two columns
   (11–25%). Every shared column won across a window edge and used at least
@@ -833,17 +851,56 @@ Turning off only `active_predict_proximal_scale` left 44–56% overlap.
 Reinforcing predicted columns that lost inhibition helps form pools, but
 can also spread them across too many inputs. Disabling it is not a fix.
 
+With both changes, **all 20 trials** had nonempty pools, 100% recall and
+0% overlap at 40 and 100 cycles. This covers five seeds, two training
+lengths and both orders. Each replay retained at least 25% of winners
+with at most 10% bursting across moves. Separate checks at 800 cycles
+with seeds 123 and 124 still gave 100% recall and 0% overlap.
+
+There is a cost. On the single four-position replay, retention fell from
+67% to 33% (pooling off: 0%). Halving every update to losing columns instead
+left both shuffled windows empty at 40 cycles in the two-seed check.
+
 ```bash
 ./build/htm_flow_tests --gtest_also_run_disabled_tests \
   --gtest_filter=TemporalPoolingReplay.DISABLED_WindowOrderDiagnosis
 ```
 
-Read the per-trial results. GoogleTest checks that the experiment ran
-and produced nonempty pools, not that every trial met both limits.
+The test now checks all four limits for every trial.
+
+### Predicting an ending is not the same as predicting its pool
+
+On three shuffled sentences, Layer 1 ranked the correct final word after
+“likes” on 13/15 trials after 60 passes. It scored only 9/15 one word later,
+after “warm”. Immediately after the animal, it identified the pooled suffix
+on only 1/15 trials. A suffix column must win on at least two of the three
+remaining words. The network receives no sentence markers.
+
+After seeing the words, Layer 1 identified the correct suffix on 15/15
+trials. At 20 passes it also did so with pooling off. Repeated winners can
+come from shared spatial inputs. Their presence alone does not show that
+temporal pooling learned the sequence.
+
+There is a regression at 20 passes. The forecast immediately after the
+animal fell from 8/15 to 2/15. At 60 passes the reference pools contained
+only one column for milk, five for soup and one for meat. In six trials
+the prediction hit none of these columns. Five picked the wrong pool,
+three tied and one was correct. Check why so few columns span the shared
+words before increasing the proximal rate.
+
+Check [the burst investigation](TEMPORAL_POOLING_BURSTING.md) before
+changing learning rates. Low bursting and good replay do not establish that
+the layer predicts the next pool.
 
 ### Existing tests use different definitions of pooling
 
 Some older integration tests measure overlap between learning-cell SDRs.
+
+Suite 4 previously tested switching with `prev_predict_proximal_scale: 0`.
+That disables pool extension. The test now keeps that run as the control
+and compares it with Layer 1 at `1.0`. Retention rose from 20% to 34% on
+even lines and from 29% to 37% on odd lines. Neither run burst during
+measurement. This changes the test setup, not the production defaults.
 
 The winning-column tests define a pooled column as one that wins reliably for at
 least two positions in a sequence.

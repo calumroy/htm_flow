@@ -57,7 +57,6 @@ TwoLayerHtmHarness::Config suiteConfig() {
   cfg.l1 = cfg.l0;
   cfg.l1.input_rows = cfg.l0.col_rows;   // 12
   cfg.l1.input_cols = cfg.l0.col_cols;    // 12
-  //cfg.l1.temp_prev_predict_proximal_scale = 0.15f;
 
   cfg.rng_seed = 123u;
   return cfg;
@@ -251,51 +250,19 @@ TEST(TemporalPoolingIntegrationSuite4, test_temporalDiff_patterns_remain_distinc
   EXPECT_LE(sim, 0.70);
 }
 
-TEST(TemporalPoolingIntegrationSuite4, test_tempDiffPooled_transition_can_become_pooled) {
-  /*
-  Python reference: HTM/tests/temporalPooling/test_temporalPoolingSuite4.py::test_tempDiffPooled
+namespace {
 
-  Purpose:
-  Show that switching between two patterns many times can make their outputs more alike.
-  Each pattern should still stay stable on its own.
+struct SwitchScores {
+  double even;
+  double odd;
+  double similarity_change;
+  double bursts;
+};
 
-  What:
-  First, train each pattern alone and record how similar the second-layer outputs are.
-  Then switch between one even-line cycle and one odd-line cycle, alternate_count times.
-  After that, the cells used inside one pattern should stay mostly the same from step to step.
-  The two patterns may share more cells than they did before the switching.
-
-  Why the test does not require the two outputs to become the same:
-  The Python test expects the two patterns to merge into one stable output.
-  That result depends strongly on the settings.
-  This test checks the direction only.
-  Switching must not make the two outputs less similar.
-
-  Pass:
-  The stability score for even lines is 0.30 or more.
-  The stability score for odd lines is 0.30 or more.
-  The stability score is the share of second-layer cells that stay active
-  from one step to the next while one pattern repeats.
-  Final similarity is not more than 0.05 below the early similarity.
-
-  Fail:
-  The cells for one pattern change a lot from step to step.
-  After switching, the two patterns share fewer cells than they did at the start.
-
-  Steps:
-  1. Train on even lines for train_steps.
-     Record the second-layer cells for one even-line cycle.
-  2. Train on odd lines for train_steps.
-     Record the second-layer cells for one odd-line cycle.
-  3. Compare those two early records.
-  4. Switch between one even-line cycle and one odd-line cycle, alternate_count times.
-  5. Run one even-line cycle and one odd-line cycle again.
-     Measure how stable each pattern's cells are.
-  6. Record one more even-line cycle and one more odd-line cycle.
-  7. Compare the final records with the early records.
-  */
-
-  TwoLayerHtmHarness htm(suiteConfig());
+SwitchScores measureSwitching(float extension_scale) {
+  auto cfg = suiteConfig();
+  cfg.l1.temp_prev_predict_proximal_scale = extension_scale;
+  TwoLayerHtmHarness htm(cfg);
 
   VerticalLineInputs inputs(/*width=*/htm.layer0().cfg().input_cols,
                             /*height=*/htm.layer0().cfg().input_rows,
@@ -350,28 +317,24 @@ TEST(TemporalPoolingIntegrationSuite4, test_tempDiffPooled_transition_can_become
   }
 
   // Measure how stable each pattern's cells are across one cycle.
-  TemporalPoolingMeasure mEven;
-  TemporalPoolingMeasure mOdd;
-  double pooledEven = 0.0;
-  double pooledOdd = 0.0;
-
-  inputs.setPattern(VerticalLineInputs::Pattern::EvenPositions);
-  inputs.setIndex(0);
-  for (int i = 0; i < seq_len; ++i) {
-    const std::vector<int> in = inputs.next(htm.rng());
-    htm.step(time_step, in);
-    pooledEven = mEven.temporalPoolingPercent(htm.layer1().learnCells01(time_step));
-    ++time_step;
-  }
-
-  inputs.setPattern(VerticalLineInputs::Pattern::OddPositions);
-  inputs.setIndex(0);
-  for (int i = 0; i < seq_len; ++i) {
-    const std::vector<int> in = inputs.next(htm.rng());
-    htm.step(time_step, in);
-    pooledOdd = mOdd.temporalPoolingPercent(htm.layer1().learnCells01(time_step));
-    ++time_step;
-  }
+  double burst_sum = 0.0;
+  const auto measure = [&](VerticalLineInputs::Pattern pattern) {
+    TemporalPoolingMeasure cells;
+    inputs.setPattern(pattern);
+    inputs.setIndex(0);
+    double retained = 0.0;
+    for (int i = 0; i < seq_len; ++i) {
+      htm.step(time_step, inputs.next(htm.rng()));
+      auto& layer = htm.layer1();
+      retained = cells.temporalPoolingPercent(layer.learnCells01(time_step));
+      burst_sum += temporal_pooling_test_utils::burstFraction(
+          layer.activeColumns01(), layer.burst_columns_time(), time_step);
+      ++time_step;
+    }
+    return retained;
+  };
+  const double even = measure(VerticalLineInputs::Pattern::EvenPositions);
+  const double odd = measure(VerticalLineInputs::Pattern::OddPositions);
 
   // Record one more cycle of each pattern and compare with the early records.
   inputs.setPattern(VerticalLineInputs::Pattern::EvenPositions);
@@ -382,8 +345,22 @@ TEST(TemporalPoolingIntegrationSuite4, test_tempDiffPooled_transition_can_become
   const std::vector<uint8_t> repOddFinal = representativeOverCycle(htm, inputs, time_step, seq_len);
 
   const double simFinal = similarityPercent(repEvenFinal, repOddFinal);
-  EXPECT_GE(pooledEven, 0.30);
-  EXPECT_GE(pooledOdd, 0.30);
-  EXPECT_GE(simFinal, simEarly - 0.05) << "After switching between the two patterns, similarity should not fall";
+  return {even, odd, simFinal - simEarly, burst_sum / (2 * seq_len)};
 }
 
+}  // namespace
+
+TEST(TemporalPoolingIntegrationSuite4, test_tempDiffPooled_transition_can_become_pooled) {
+  // 1. Train even and odd lines separately, then alternate them 12 times.
+  // 2. Compare Layer 1 with pool extension off and at the base learning rate.
+  // Pass: both retain >=30% of learning cells and beat the control.
+  // Similarity falls by <=5 percentage points and <=10% of winners burst.
+  const auto control = measureSwitching(0.0f);
+  const auto pooled = measureSwitching(1.0f);
+  EXPECT_GE(pooled.even, 0.30);
+  EXPECT_GE(pooled.odd, 0.30);
+  EXPECT_GT(pooled.even, control.even);
+  EXPECT_GT(pooled.odd, control.odd);
+  EXPECT_GE(pooled.similarity_change, -0.05);
+  EXPECT_LE(pooled.bursts, 0.10);
+}

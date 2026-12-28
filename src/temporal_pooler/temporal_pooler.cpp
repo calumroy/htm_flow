@@ -24,6 +24,7 @@ TemporalPoolerCalculator::TemporalPoolerCalculator(const Config& cfg) : cfg_(cfg
   last_distal_update_time_.assign(
       num_cells * cfg_.max_segments_per_cell, -1);
   last_active_predict_support_by_column_.assign(cfg_.num_columns, 0);
+  last_new_predicted_win_.assign(cfg_.num_columns, -1);
 
   new_learn_cells_time_.assign(num_cells * 2, -1);
 }
@@ -44,7 +45,7 @@ int TemporalPoolerCalculator::last_distal_update_time(
 // There are two additive sources:
 // - Current active-predict support from update_distal(support_time). This
 //   reinforces columns that were predicted and became active.
-// - If col_active01, predict_cells_time, and active_segs_time are provided, a
+// - If col_active01 and predict_cells_time are provided, a
 //   column that is not active now is reinforced when it was segment-backed
 //   predictive at support_time - 1. This teaches the column the current input
 //   so it can win for it later without bursting.
@@ -100,8 +101,11 @@ TemporalPoolerCalculator::ProximalUpdateStats TemporalPoolerCalculator::update_p
     // Do not make the increase depend on the number of matching cells.
     const float active_predict_strength =
         support > 0 ? cfg_.active_predict_proximal_scale : 0.0f;
+    // A new predicted win confirms the context. A carried winner or a
+    // prediction alone can still extend a pool, but learns more slowly.
+    const bool new_win = last_new_predicted_win_[col] == support_time - 1;
     const float prev_predict_strength =
-        prev_predict_lost ? cfg_.prev_predict_proximal_scale : 0.0f;
+        prev_predict_lost ? cfg_.prev_predict_proximal_scale * (new_win ? 1.0f : 0.5f) : 0.0f;
     const float total_strength =
         active_predict_strength + prev_predict_strength;
     if (total_strength <= 0.0f) {
@@ -347,28 +351,30 @@ int TemporalPoolerCalculator::segment_num_synapses_active_prev2(
   return count;
 }
 
-int TemporalPoolerCalculator::get_best_matching_segment_prev2(const std::vector<DistalSynapse>& distal_synapses,
-                                                             const std::unordered_set<int>& prev2_set,
-                                                             int origin_col,
-                                                             int origin_cell) const {
-  // Find the segment with the most positive-permanence synapses ending on prev2 learning cells.
-  // Mirrors python `getBestMatchingSegment`.
-  //
-  // We intentionally allow sub-connected synapses here (perm > 0) so temporal-pool segments
-  // are reusable while they are still climbing toward connect_permanence.
-  int best_seg = 0;
-  int best_cnt = -1;
+std::pair<int, bool> TemporalPoolerCalculator::select_pooling_segment(
+    const std::vector<DistalSynapse>& distal_synapses,
+    const std::unordered_set<int>& prev2_set,
+    const std::vector<int>& active_segs_time,
+    const std::vector<int>& learn_segs_time,
+    int origin_col, int origin_cell) const {
+  const int base = idx_cell_seg(origin_col, origin_cell, 0);
+  int oldest = -1;
+  int best_seg = -1;
+  int best_cnt = cfg_.min_num_syn_threshold;
   for (int seg = 0; seg < cfg_.max_segments_per_cell; ++seg) {
+    // A sequence segment can be learning a transition before it first fires.
+    // Its last activation alone cannot tell us whether the slot is free.
+    if (!learn_segs_time.empty() && learn_segs_time[base + seg] >= 0) continue;
+    if (oldest < 0 || active_segs_time[base + seg] < active_segs_time[base + oldest]) {
+      oldest = seg;
+    }
     const int cnt = segment_num_synapses_active_prev2(distal_synapses, prev2_set, origin_col, origin_cell, seg);
     if (cnt > best_cnt) {
       best_cnt = cnt;
       best_seg = seg;
     }
   }
-  if (best_cnt > cfg_.min_num_syn_threshold) {
-    return best_seg;
-  }
-  return -1;
+  return {best_seg >= 0 ? best_seg : oldest, best_seg >= 0};
 }
 
 void TemporalPoolerCalculator::get_segment_active_synapses(const std::vector<DistalSynapse>& distal_synapses,
@@ -416,22 +422,6 @@ void TemporalPoolerCalculator::update_distal_synapses(int origin_col,
     float p = distal_synapses[idx].perm + cfg_.seq_permanence_inc;
     distal_synapses[idx].perm = (p > 1.0f) ? 1.0f : p;
   }
-}
-
-int TemporalPoolerCalculator::find_least_used_seg(const std::vector<int>& active_segs_time,
-                                                 int origin_col,
-                                                 int origin_cell) const {
-  const int base = idx_cell_seg(origin_col, origin_cell, 0);
-  int least_seg = 0;
-  int oldest = active_segs_time[static_cast<std::size_t>(base)];
-  for (int seg = 1; seg < cfg_.max_segments_per_cell; ++seg) {
-    const int t = active_segs_time[static_cast<std::size_t>(base + seg)];
-    if (t < oldest) {
-      oldest = t;
-      least_seg = seg;
-    }
-  }
-  return least_seg;
 }
 
 void TemporalPoolerCalculator::overwrite_segment_with_prev2(
@@ -484,11 +474,13 @@ void TemporalPoolerCalculator::update_distal(int time_step,
                                             const std::vector<int>& active_cells_time,
                                             const std::vector<int>& active_segs_time,
                                             const std::vector<int>& burst_cols_time,
-                                            std::vector<DistalSynapse>& distal_synapses) {
+                                            std::vector<DistalSynapse>& distal_synapses,
+                                            const std::vector<int>& learn_segs_time) {
   assert(static_cast<int>(learn_cells_time.size()) == cfg_.num_columns * cfg_.cells_per_column * 2);
   assert(static_cast<int>(predict_cells_time.size()) == cfg_.num_columns * cfg_.cells_per_column * 2);
   assert(static_cast<int>(active_cells_time.size()) == cfg_.num_columns * cfg_.cells_per_column * 2);
   assert(static_cast<int>(active_segs_time.size()) == cfg_.num_columns * cfg_.cells_per_column * cfg_.max_segments_per_cell);
+  assert(learn_segs_time.empty() || learn_segs_time.size() == active_segs_time.size());
   assert(static_cast<int>(burst_cols_time.size()) == cfg_.num_columns * 2);
 
   const std::size_t distal_size = static_cast<std::size_t>(cfg_.num_columns) * cfg_.cells_per_column *
@@ -535,8 +527,10 @@ void TemporalPoolerCalculator::update_distal(int time_step,
 
     // If active predictive now, reinforce/create synapses connected to prev2 learning cells.
     if (active_predict) {
-      const int best_seg = get_best_matching_segment_prev2(distal_synapses, prev2_set, col, cell);
-      if (best_seg >= 0) {
+      const auto [best_seg, matched] = select_pooling_segment(
+          distal_synapses, prev2_set, active_segs_time, learn_segs_time, col, cell);
+      if (best_seg < 0) return;
+      if (matched) {
         // Reinforce the best-matching segment:
         // - Increment permanence for synapses whose targets are in the prev2 learning-cell
         //   context used to select this segment.
@@ -587,15 +581,9 @@ void TemporalPoolerCalculator::update_distal(int time_step,
         last_distal_update_time_[
             static_cast<std::size_t>(idx_cell_seg(col, cell, best_seg))] =
             time_step;
-      } else {
-        const int seg = find_least_used_seg(active_segs_time, col, cell);
-        overwrite_segment_with_prev2(time_step, col, cell, seg, prev2_cells, distal_synapses);
-        if (!prev2_cells.empty()) {
-          // GUI diagnostic only. This value does not affect learning.
-          last_distal_update_time_[
-              static_cast<std::size_t>(idx_cell_seg(col, cell, seg))] =
-              time_step;
-        }
+      } else if (!prev2_cells.empty()) {
+        overwrite_segment_with_prev2(time_step, col, cell, best_seg, prev2_cells, distal_synapses);
+        last_distal_update_time_[idx_cell_seg(col, cell, best_seg)] = time_step;
       }
     }
   }).name("temporal_pooler_update_distal_for_each_cell");
@@ -611,6 +599,9 @@ void TemporalPoolerCalculator::update_distal(int time_step,
     }
     const int col = flat / cfg_.cells_per_column;
     last_active_predict_support_by_column_[static_cast<std::size_t>(col)] = 1;
+    if (!check_cell_time(active_cells_time, col, flat % cfg_.cells_per_column, time_step - 1)) {
+      last_new_predicted_win_[col] = time_step;
+    }
   }
   last_active_predict_support_time_ = time_step;
 }

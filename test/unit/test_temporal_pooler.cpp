@@ -17,6 +17,41 @@ inline int idx_cell_seg(int num_cells_per_col, int max_segments_per_cell, int co
 
 } // namespace
 
+TEST(TemporalPooler, protects_sequence_segments_even_before_they_fire) {
+  // 1. Reserve slot 0 for sequence memory. Let it match the pooling context.
+  // 2. Repeat with no match, then reserve both slots.
+  // Pass: only slot 1 can change. With both reserved, neither changes.
+  TemporalPoolerCalculator::Config cfg;
+  cfg.num_columns = 2;
+  cfg.cells_per_column = cfg.num_pot_synapses = cfg.max_synapses_per_segment = 1;
+  cfg.max_segments_per_cell = 2;
+  cfg.seq_permanence_inc = 0.1f;
+  cfg.new_syn_permanence = 0.3f;
+  for (bool matches : {true, false}) {
+    TemporalPoolerCalculator tp(cfg);
+    const int target = matches ? 1 : 0;
+    std::vector<DistalSynapse> synapses(4);
+    synapses[0] = {target, 0, 0.5f};
+    std::vector<int> claimed{1, -1, -1, -1};
+    const std::vector<int> unused(4, -1);
+    auto step = [&](int t) {
+      tp.update_distal(t, {{1, 0}}, unused, {t - 1, -1, -1, -1},
+                       {t, -1, t, -1}, unused, unused, synapses, claimed);
+    };
+    step(2);
+    EXPECT_EQ(synapses[0].target_col, target);
+    EXPECT_FLOAT_EQ(synapses[0].perm, 0.5f);
+    EXPECT_EQ(synapses[1].target_col, 1);
+    EXPECT_FLOAT_EQ(synapses[1].perm, 0.3f);
+    claimed[1] = 3;
+    step(3);
+    EXPECT_FLOAT_EQ(synapses[0].perm, 0.5f);
+    EXPECT_FLOAT_EQ(synapses[1].perm, 0.3f);
+    EXPECT_EQ(tp.last_distal_update_time(0, 0, 0), -1);
+    EXPECT_EQ(tp.last_distal_update_time(0, 0, 1), 2);
+  }
+}
+
 TEST(TemporalPooler, distal_reinforces_best_matching_segment) {
   TemporalPoolerCalculator tp(TemporalPoolerCalculator::Config{
       /*num_columns=*/2,
@@ -506,11 +541,16 @@ struct PrevPredictFixture {
 TEST(TemporalPooler, proximal_update_reinforces_column_predicted_at_t_minus_1_that_lost_inhibition) {
   PrevPredictFixture f;
 
-  // Column 1, cell 0 was predictive at t=2 with a segment active at t=2.
-  // At t=3 the column did not win. Its active inputs at t=3 gain
-  // spatial_permanence_inc * prev_predict_proximal_scale = 0.04.
+  // 1. Column 1 wins as predicted at t=2 and predicts again.
+  // 2. It loses at t=3.
+  // Pass: active inputs earn the full increase of 0.04.
+  f.col_active = {0, 1};
+  f.active_cells_time[idx_cell_time(2, 1, 0, 0)] = 2;
+  f.predict_cells_time[idx_cell_time(2, 1, 0, 1)] = 1;
   f.predict_cells_time[idx_cell_time(2, 1, 0, 0)] = 2;
   f.active_segs_time[idx_cell_seg(2, 1, 1, 0, 0)] = 2;
+  f.run(2);
+  f.col_active = {1, 0};
 
   const auto stats = f.run(/*t=*/3);
 
@@ -524,6 +564,31 @@ TEST(TemporalPooler, proximal_update_reinforces_column_predicted_at_t_minus_1_th
   EXPECT_FLOAT_EQ(f.proximal_perm[0], 0.0f);
   EXPECT_FLOAT_EQ(f.proximal_perm[1], 0.0f);
   EXPECT_FLOAT_EQ(f.proximal_perm[2], 0.0f);
+}
+
+TEST(TemporalPooler, carried_and_bursting_wins_do_not_earn_full_credit) {
+  // 1. Carry a previous win or burst at t=2. Predict another win.
+  // 2. Lose at t=3.
+  // Pass: the column still learns, but the increase is only 0.02.
+  for (bool burst : {false, true}) {
+    PrevPredictFixture f;
+    f.col_active = {0, 1};
+    const int i = idx_cell_time(2, 1, 0, 0);
+    f.predict_cells_time[i] = 2;
+    f.active_cells_time[i] = 2;
+    if (burst) {
+      f.active_cells_time[idx_cell_time(2, 1, 1, 0)] = 2;
+      f.burst_cols_time[2] = 2;
+    } else {
+      f.active_cells_time[i + 1] = 1;
+      f.predict_cells_time[i + 1] = 1;
+    }
+    f.run(2);
+    f.col_active = {1, 0};
+    EXPECT_EQ(f.run(3).newly_connected, 0);
+    EXPECT_FLOAT_EQ(f.proximal_perm[4], 0.19f);
+    EXPECT_FLOAT_EQ(f.proximal_perm[5], 0.02f);
+  }
 }
 
 TEST(TemporalPooler, proximal_update_ignores_prediction_made_at_current_timestep) {
@@ -558,8 +623,9 @@ TEST(TemporalPooler, proximal_update_prev_prediction_survives_segment_stamp_over
 
   EXPECT_EQ(stats.reinforced_columns, 1);
   EXPECT_EQ(stats.reinforced_inputs, 2);
-  EXPECT_FLOAT_EQ(f.proximal_perm[4], 0.21f);
-  EXPECT_FLOAT_EQ(f.proximal_perm[5], 0.04f);
+  // The prediction survives, but the column did not win at t=2.
+  EXPECT_FLOAT_EQ(f.proximal_perm[4], 0.19f);
+  EXPECT_FLOAT_EQ(f.proximal_perm[5], 0.02f);
 }
 
 TEST(TemporalPooler, proximal_update_prev_prediction_does_not_apply_to_winning_column) {

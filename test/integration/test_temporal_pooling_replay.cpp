@@ -81,13 +81,9 @@ Replay play(htm_flow::HTMLayer& layer, int first, bool continuous = false) {
   return result;
 }
 
-struct WindowScores {
-  double recall;
-  double overlap;
-};
-
-WindowScores continuousWindows(unsigned seed, int cycles, bool shuffle) {
+void checkContinuousWindows(unsigned seed, int cycles, bool shuffle) {
   using temporal_pooling_test_utils::similarityPercent;
+  SCOPED_TRACE(testing::Message() << "seed=" << seed << " cycles=" << cycles << " shuffle=" << shuffle);
   auto cfg = replayConfig(true);
   cfg.use_learning_context = true;
   cfg.random_seed = seed;
@@ -119,29 +115,37 @@ WindowScores continuousWindows(unsigned seed, int cycles, bool shuffle) {
             << " shared: " << shared << " same cell: " << same_cell
             << " across edge: " << across_edge << " overlap: " << overlap
             << " recall: " << recall << '\n';
-  EXPECT_GT(std::count(a.pooled.begin(), a.pooled.end(), 1), 0);
-  EXPECT_GT(std::count(b.pooled.begin(), b.pooled.end(), 1), 0);
-  return {recall, overlap};
+  for (const auto* replay : {&a, &b, &again}) {
+    EXPECT_GT(std::count(replay->pooled.begin(), replay->pooled.end(), 1), 0);
+    EXPECT_GE(replay->retention, 0.25);
+    EXPECT_LE(replay->transition_bursts, 0.10);
+  }
+  EXPECT_GE(recall, 0.75);
+  EXPECT_LE(overlap, 0.25);
 }
 
 TEST(TemporalPoolingReplay, ContinuousWindowsStayDistinct) {
   // 1. Repeat positions 0 to 7 without gaps. Replay windows A, B and A.
   // 2. Count shared columns, shared cells and winners spanning a window edge.
-  // Pass: recall at least 75% of A and share at most 25% with B.
-  const auto scores = continuousWindows(123, 40, false);
-  EXPECT_GE(scores.recall, 0.75);
-  EXPECT_LE(scores.overlap, 0.25);
+  // Pass: recall >=75%, overlap <=25%, retention >=25% and bursts <=10%.
+  checkContinuousWindows(123, 40, false);
+}
+
+TEST(TemporalPoolingReplay, ExtendedTrainingKeepsBothPoolsDistinct) {
+  // 1. Train for 100 cycles in fixed and shuffled order without gaps.
+  // 2. Replay A, B and A while learning continues.
+  // Pass: recall >=75%, overlap <=25%, retention >=25% and bursts <=10%.
+  for (bool shuffle : {false, true}) checkContinuousWindows(123, 100, shuffle);
 }
 
 TEST(TemporalPoolingReplay, DISABLED_WindowOrderDiagnosis) {
   // 1. Compare fixed and shuffled window order after 40 and 100 cycles.
   // 2. Keep learning during replay. Never signal a window boundary.
-  // Pass per trial: at least 75% recall and no more than 25% overlap.
+  // Pass: recall >=75%, overlap <=25%, retention >=25% and bursts <=10%.
   for (int cycles : {40, 100}) {
     for (bool shuffle : {false, true}) {
       for (unsigned seed = 123; seed <= 127; ++seed) {
-        const auto scores = continuousWindows(seed, cycles, shuffle);
-        std::cout << (scores.recall >= 0.75 && scores.overlap <= 0.25 ? "pass" : "miss") << '\n';
+        checkContinuousWindows(seed, cycles, shuffle);
       }
     }
   }

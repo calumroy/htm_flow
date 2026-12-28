@@ -580,7 +580,8 @@ void HTMLayer::step_once() {
                                       active_cells_calc_.get_active_cells_time(),
                                       predict_cells_calc_.get_active_segs_time(),
                                       active_cells_calc_.get_burst_cols_time(),
-                                      distal_synapses_);
+                                      distal_synapses_,
+                                      active_cells_calc_.get_learn_segs_time());
     const auto proximal_stats = temporal_pool_calc_.update_proximal(
         timestep_,
         overlap_calc_.get_col_pot_inputs(),

@@ -121,6 +121,9 @@ public:
   ///-----------------------------------------------------------------------------
   const std::vector<int>& get_learn_cells_time() const;
 
+  // A non-negative timestamp means sequence memory has claimed this segment.
+  const std::vector<int>& get_learn_segs_time() const { return learn_segs_time_; }
+
   ///-----------------------------------------------------------------------------
   ///
   /// get_burst_cols_time - Tensor (num_columns, 2) storing the last two timesteps

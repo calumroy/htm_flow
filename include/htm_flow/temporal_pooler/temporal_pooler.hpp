@@ -39,7 +39,8 @@ public:
     // for columns that already won.
     float active_predict_proximal_scale = 0.25f;
     // Scale proximal TP reinforcement for columns that had a cell predictive
-    // at t-1 but did not win inhibition at t. The current input is learned.
+    // at t-1 but did not win inhibition at t. Give full credit after a
+    // new, correctly predicted activation at t-1 and half credit otherwise.
     // This is the path that lets one column win across several sequence
     // positions. ActiveCellsCalculator looks for the same t-1 prediction when
     // a column becomes active to decide whether it bursts, so when the column
@@ -92,7 +93,8 @@ public:
   //   - If a cell is "active predictive" (predictive at t-1, active at t, and
   //     its column is not bursting at t),
   //     then reinforce a best-matching segment (based on the "prev2" learning
-  //     cells), otherwise create/overwrite a new segment.
+  //     cells), otherwise reuse the oldest available segment. Never change
+  //     a segment claimed by sequence memory.
   //   - If `seq_permanence_inc <= 0` (distal permanence increases disabled),
   //     update learning-entry tracking and support counts only.
   //
@@ -145,6 +147,10 @@ public:
   //      Shape: (num_columns, cells_per_column, max_segments_per_cell, max_synapses_per_segment).
   //      NOTE: this function MUTATES it (reinforcement / segment overwrite).
   //
+  //   9. learn_segs_time
+  //      Last sequence-memory allocation or match per segment. A non-negative
+  //      entry reserves that slot. Omit only for a standalone pooler.
+  //
   // State updated:
   //   - new_learn_cells_time_ / learn_entry_log_ (used to derive prev2 learning cells)
   //   - active-predict support by column (used by update_proximal)
@@ -156,7 +162,8 @@ public:
                      const std::vector<int>& active_cells_time,
                      const std::vector<int>& active_segs_time,
                      const std::vector<int>& burst_cols_time,
-                     std::vector<sequence_pooler::DistalSynapse>& distal_synapses);
+                     std::vector<sequence_pooler::DistalSynapse>& distal_synapses,
+                     const std::vector<int>& learn_segs_time = {});
 
   // -----------------------------------------------------------------------------
   // update_proximal
@@ -174,7 +181,8 @@ public:
   //   b. If `col_active01` and `predict_cells_time` are provided, a column
   //      that is not active at `support_time` is reinforced when a cell in it
   //      was predictive at `support_time - 1`.
-  //      Add `spatial_permanence_inc * prev_predict_proximal_scale`.
+  //      Add `spatial_permanence_inc * prev_predict_proximal_scale`, halved
+  //      unless a correctly predicted cell became newly active at t-1.
   //      This teaches the column the current input. When the column later wins
   //      for this input in the same context, ActiveCellsCalculator finds the
   //      same prediction at t-1 and the column does not burst.
@@ -289,10 +297,13 @@ private:
                                         int origin_cell,
                                         int seg) const;
 
-  int get_best_matching_segment_prev2(const std::vector<sequence_pooler::DistalSynapse>& distal_synapses,
-                                      const std::unordered_set<int>& prev2_set,
-                                      int origin_col,
-                                      int origin_cell) const;
+  // Returns {segment, matched}. A negative index means no slot is available.
+  std::pair<int, bool> select_pooling_segment(
+      const std::vector<sequence_pooler::DistalSynapse>& distal_synapses,
+      const std::unordered_set<int>& prev2_set,
+      const std::vector<int>& active_segs_time,
+      const std::vector<int>& learn_segs_time,
+      int origin_col, int origin_cell) const;
 
   void get_segment_active_synapses(const std::vector<sequence_pooler::DistalSynapse>& distal_synapses,
                                    const std::vector<int>& active_cells_time,
@@ -307,8 +318,6 @@ private:
                               int seg,
                               const int8_t* seg_active_syn01,
                               std::vector<sequence_pooler::DistalSynapse>& distal_synapses) const;
-
-  int find_least_used_seg(const std::vector<int>& active_segs_time, int origin_col, int origin_cell) const;
 
   void overwrite_segment_with_prev2(int time_step,
                                     int origin_col,
@@ -330,6 +339,7 @@ private:
   // TP distal learning just reinforced or used to create segments.
   std::vector<int> last_active_predict_support_by_column_; // (num_columns)
   int last_active_predict_support_time_{-1};
+  std::vector<int> last_new_predicted_win_; // Last non-burst entry per column.
 
   // Track last 2 timesteps when a cell first entered learning state.
   // Important: this stores *entry* timesteps only (not subsequent timesteps where the cell
