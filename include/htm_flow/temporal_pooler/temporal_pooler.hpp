@@ -80,6 +80,7 @@ public:
     float new_syn_permanence = 0.0f;
     // The minimum permanence required for a distal synapse to be considered connected.
     float connect_permanence = 0.0f;
+    bool unique_sequence_targets = false;
   };
 
   explicit TemporalPoolerCalculator(const Config& cfg);

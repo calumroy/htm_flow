@@ -17,6 +17,10 @@ and predict what comes next.
    One set of winners for every sequence is a failure.
 7. **Remember what was learned.** After another sequence intervenes, replaying
    the first sequence should restore its pooled columns.
+8. **Learn where patterns start and end.** Give the network a continuous
+   stream. Do not add boundary flags, blank steps or resets to mark a sentence
+   or any other pattern. Tests may use labels to score predictions, never to
+   guide learning.
 
 ## How to judge a change
 

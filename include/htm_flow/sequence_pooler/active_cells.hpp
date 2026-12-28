@@ -55,6 +55,8 @@ public:
 
     // Permanence threshold above which a distal synapse is considered connected.
     float connect_permanence = 0.0f;
+    bool use_learning_context = false;
+    bool unique_sequence_targets = false;
   };
 
   explicit ActiveCellsCalculator(const Config& cfg);
@@ -207,6 +209,11 @@ private:
   /// True if the given cell was marked as a learning cell at @p time_step.
   bool check_cell_learn(int col, int cell, int time_step) const;
 
+  bool in_context(int col, int cell, int t) const {
+    const int first = idx_cell_time(col, cell, 0);
+    return previous_context_[first] == t || previous_context_[first + 1] == t;
+  }
+
   /// True if the column was bursting (all cells active) at @p time_step.
   /// Continuity logic needs this to decide whether to preserve a single
   /// active cell or keep firing all cells.
@@ -284,9 +291,13 @@ private:
                           int origin_col,
                           int origin_cell) const;
 
-  /// Select the best cell + segment in a column for learning.
-  /// Prefers cells that already have a segment matching the current context;
-  /// falls back to the cell with the fewest / least-recently-used segments.
+  /// Find a cell with space for a new segment whose learned inputs came
+  /// from the previous columns. Return -1 if no such cell exists.
+  int find_related_cell(const std::vector<DistalSynapse>& distal_synapses,
+                        int origin_col, int time_step) const;
+
+  /// Prefer a matching segment, then an unused cell, then a related cell.
+  /// Otherwise use the cell with the fewest / least-recently-used segments.
   ///
   /// @return (cell, seg, bestCellFound) where bestCellFound is false when
   ///         no segment exceeded the matching threshold.
@@ -333,6 +344,7 @@ private:
   std::vector<std::pair<int, int>> current_active_cells_list_;
   std::vector<std::pair<int, int>> current_learn_cells_list_;
   std::vector<std::pair<int, int>> prev_learn_cells_list_;
+  std::vector<int> previous_context_;
   // Last timestep each segment was selected as a learning target.
   std::vector<int> learn_segs_time_;
 

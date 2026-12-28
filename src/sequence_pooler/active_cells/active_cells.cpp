@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cassert>
+#include <htm_flow/sequence_pooler/distinct_targets.hpp>
 #include <tuple>
 #include <taskflow/algorithm/for_each.hpp>
 
@@ -217,7 +218,7 @@ int ActiveCellsCalculator::segment_num_synapses_active(const std::vector<DistalS
     const DistalSynapse& s = distal_synapses[idx];
     if (s.perm > 0.0f) {
       if (on_cell) {
-        if (check_cell_active(s.target_col, s.target_cell, time_step - 1)) {
+        if (in_context(s.target_col, s.target_cell, time_step - 1)) {
           ++count;
         }
       } else {
@@ -298,19 +299,40 @@ int ActiveCellsCalculator::find_least_used_seg(const std::vector<int>& learn_seg
   return least_seg;
 }
 
-// Python: getBestMatchingCell
-//
-// Return the cell and segment that is "most matching" in the column. This finds the cell
-// whose segment best matches the previous temporal context (cells active at time_step - 1).
-//
-// If a cell has a matching segment (one with more than min_num_syn_threshold active synapses),
-// return that cell/segment with best_cell_found = true.
-//
-// If no cell has a matching segment, fall back to the cell with the fewest used segments.
-// If there is a tie in segment count, prefer the cell whose least-used segment has the
-// oldest learning timestamp — this spreads new learning across cells evenly. Return that
-// cell's least-used segment with best_cell_found = false, signaling that the caller should
-// create an entirely new set of synapses for this segment rather than reinforcing existing ones.
+int ActiveCellsCalculator::find_related_cell(const std::vector<DistalSynapse>& distal_synapses,
+                                             int origin_col, int time_step) const {
+  int best = -1;
+  int most_matches = -1;
+  int fewest_used = cfg_.max_segments_per_cell;
+  for (int cell = 0; cell < cfg_.cells_per_column; ++cell) {
+    const int used = find_num_segs(origin_col, cell);
+    if (used == cfg_.max_segments_per_cell) continue;
+    for (int seg = 0; seg < cfg_.max_segments_per_cell; ++seg) {
+      const int index = idx_cell_seg(origin_col, cell, seg);
+      if (learn_segs_time_[index] < 0) continue;
+
+      // Every live target must come from a previously active column.
+      // The cells within those columns can differ under a new history.
+      const auto base = static_cast<std::size_t>(index) * cfg_.max_synapses_per_segment;
+      int matches = 0;
+      bool related = false;
+      for (int syn = 0; syn < cfg_.max_synapses_per_segment; ++syn) {
+        const auto& target = distal_synapses[base + syn];
+        if (target.perm <= 0) continue;
+        related = check_col_prev_active(target.target_col);
+        if (!related) break;
+        matches += in_context(target.target_col, target.target_cell, time_step - 1);
+      }
+      if (related && (matches > most_matches || (matches == most_matches && used < fewest_used))) {
+        best = cell;
+        most_matches = matches;
+        fewest_used = used;
+      }
+    }
+  }
+  return best;
+}
+
 std::tuple<int, int, bool> ActiveCellsCalculator::get_best_matching_cell(const std::vector<DistalSynapse>& distal_synapses,
                                                                          const std::vector<int>& active_segs_time,
                                                                          int origin_col,
@@ -364,6 +386,13 @@ std::tuple<int, int, bool> ActiveCellsCalculator::get_best_matching_cell(const s
   if (best_cell_found) {
     return {best_cell, best_seg, true};
   }
+  if (fewest_segs > 0 && fewest_segs < cfg_.max_segments_per_cell) {
+    const int related = find_related_cell(distal_synapses, origin_col, time_step);
+    if (related >= 0) {
+      // Keep the old context intact. Learn the new one on a free segment.
+      return {related, find_least_used_seg(learn_segs_time_, origin_col, related), false};
+    }
+  }
   return {cell_least_used_seg, seg_least_used, false};
 }
 
@@ -402,7 +431,7 @@ void ActiveCellsCalculator::get_segment_active_synapses(const std::vector<Distal
                            static_cast<std::size_t>(cfg_.max_segments_per_cell),
                            static_cast<std::size_t>(cfg_.max_synapses_per_segment));
     const DistalSynapse& s = distal_synapses[idx];
-    if (s.perm > 0.0f && check_cell_active(s.target_col, s.target_cell, time_step)) {
+    if (s.perm > 0.0f && in_context(s.target_col, s.target_cell, time_step)) {
       out01[syn] = 1;
     } else {
       out01[syn] = 0;
@@ -437,6 +466,14 @@ void ActiveCellsCalculator::new_random_prev_learn_synapses(const std::vector<Dis
                                                            int time_step,
                                                            bool keep_connected_syn,
                                                            DistalSynapse* out_new_syn) const {
+  if (cfg_.unique_sequence_targets) {
+    const auto base = idx_distal_synapse(origin_col, origin_cell, seg, 0, cfg_.cells_per_column,
+                                         cfg_.max_segments_per_cell, cfg_.max_synapses_per_segment);
+    sample_distinct_targets(prev_learn_cells_list_, keep_connected_syn ? &distal_synapses[base] : nullptr,
+                            out_new_syn, cfg_.max_synapses_per_segment, cfg_.new_syn_permanence,
+                            base + time_step);
+    return;
+  }
   if (prev_learn_cells_list_.empty()) {
     for (int syn = 0; syn < cfg_.max_synapses_per_segment; ++syn) {
       out_new_syn[syn] = DistalSynapse{0, 0, -1.0f};
@@ -538,6 +575,8 @@ void ActiveCellsCalculator::calculate_active_cells(int time_step,
 
   // Save the previous timestep's learning cells list (used by new_random_prev_learn_synapses
   // to create new synapses connected to cells that were in the learn state one timestep ago).
+  // Take a snapshot before parallel tasks write this step's cell timestamps.
+  previous_context_ = cfg_.use_learning_context ? learn_cells_time_ : active_cells_time_;
   prev_learn_cells_list_ = current_learn_cells_list_;
   current_active_cells_list_.clear();
   current_learn_cells_list_.clear();

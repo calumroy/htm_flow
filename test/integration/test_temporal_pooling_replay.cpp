@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <cstdint>
 #include <iostream>
+#include <random>
 #include <vector>
 
 namespace {
@@ -33,18 +34,23 @@ htm_flow::HTMLayerConfig replayConfig(bool enabled) {
 
 struct Replay {
   std::vector<uint8_t> pooled;
+  std::vector<std::uint64_t> cells;
+  std::vector<uint8_t> positions;
   double retention = 0;
   double transition_bursts = 0;
 };
 
-// Each position is a different vertical line. Blank steps separate sequences
-// and do not count towards either retention or bursting.
-Replay play(htm_flow::HTMLayer& layer, int first) {
+// Each position is a different vertical line.
+Replay play(htm_flow::HTMLayer& layer, int first, bool continuous = false) {
   std::vector<int> input(64);
-  layer.set_input(input);
-  layer.step(4);
+  if (!continuous) {
+    layer.set_input(input);
+    layer.step(4);
+  }
   Replay result;
   result.pooled.resize(layer.num_columns());
+  result.cells.resize(layer.num_columns());
+  result.positions.resize(layer.num_columns());
   temporal_pooling_test_utils::TemporalPoolingMeasure measure;
   for (int x = first; x < first + 4; ++x) {
     std::fill(input.begin(), input.end(), 0);
@@ -54,14 +60,16 @@ Replay play(htm_flow::HTMLayer& layer, int first) {
     layer.set_input(input);
     layer.step();
     std::vector<uint8_t> winners(layer.num_columns());
+    const auto snap = layer.snapshot();
     EXPECT_FALSE(layer.active_column_indices().empty()) << "line " << x;
     for (int col : layer.active_column_indices()) {
       winners[col] = 1;
       ++result.pooled[col];
+      result.cells[col] |= snap.column_cell_masks[col].active;
+      result.positions[col] |= 1u << (x - first);
     }
     result.retention = measure.temporalPoolingPercent(winners);
-    // The first line has no predecessor. Count any burst that continues
-    // into the next three positions, even if the same column keeps winning.
+    // Only count transitions within this four-position window.
     if (x != first) {
       result.transition_bursts += temporal_pooling_test_utils::burstFraction(
           winners, layer.burst_columns_time(), layer.timestep()) / 3;
@@ -71,6 +79,72 @@ Replay play(htm_flow::HTMLayer& layer, int first) {
     count = count >= 2;
   }
   return result;
+}
+
+struct WindowScores {
+  double recall;
+  double overlap;
+};
+
+WindowScores continuousWindows(unsigned seed, int cycles, bool shuffle) {
+  using temporal_pooling_test_utils::similarityPercent;
+  auto cfg = replayConfig(true);
+  cfg.use_learning_context = true;
+  cfg.random_seed = seed;
+  htm_flow::HTMLayer layer(cfg);
+  std::mt19937 order(1234);
+  for (int i = 0; i < cycles; ++i) {
+    const int first = shuffle && order() % 2 ? 4 : 0;
+    play(layer, first, true);
+    play(layer, 4 - first, true);
+  }
+  const auto a = play(layer, 0, true);
+  const auto b = play(layer, 4, true);
+  const auto again = play(layer, 0, true);
+  int shared = 0, same_cell = 0, across_edge = 0;
+  for (int c = 0; c < layer.num_columns(); ++c) {
+    if (!a.pooled[c] || !b.pooled[c]) continue;
+    ++shared;
+    same_cell += (a.cells[c] & b.cells[c]) != 0;
+    across_edge += ((a.positions[c] & 8) && (b.positions[c] & 1)) ||
+                   ((b.positions[c] & 8) && (again.positions[c] & 1));
+  }
+  const auto overlap = std::max(similarityPercent(a.pooled, b.pooled),
+                                similarityPercent(b.pooled, a.pooled));
+  const auto recall = std::min(similarityPercent(a.pooled, again.pooled),
+                               similarityPercent(again.pooled, a.pooled));
+  std::cout << "Seed=" << seed << " cycles=" << cycles << " shuffle=" << shuffle
+            << " pooled A/B: " << std::count(a.pooled.begin(), a.pooled.end(), 1)
+            << "/" << std::count(b.pooled.begin(), b.pooled.end(), 1)
+            << " shared: " << shared << " same cell: " << same_cell
+            << " across edge: " << across_edge << " overlap: " << overlap
+            << " recall: " << recall << '\n';
+  EXPECT_GT(std::count(a.pooled.begin(), a.pooled.end(), 1), 0);
+  EXPECT_GT(std::count(b.pooled.begin(), b.pooled.end(), 1), 0);
+  return {recall, overlap};
+}
+
+TEST(TemporalPoolingReplay, ContinuousWindowsStayDistinct) {
+  // 1. Repeat positions 0 to 7 without gaps. Replay windows A, B and A.
+  // 2. Count shared columns, shared cells and winners spanning a window edge.
+  // Pass: recall at least 75% of A and share at most 25% with B.
+  const auto scores = continuousWindows(123, 40, false);
+  EXPECT_GE(scores.recall, 0.75);
+  EXPECT_LE(scores.overlap, 0.25);
+}
+
+TEST(TemporalPoolingReplay, DISABLED_WindowOrderDiagnosis) {
+  // 1. Compare fixed and shuffled window order after 40 and 100 cycles.
+  // 2. Keep learning during replay. Never signal a window boundary.
+  // Pass per trial: at least 75% recall and no more than 25% overlap.
+  for (int cycles : {40, 100}) {
+    for (bool shuffle : {false, true}) {
+      for (unsigned seed = 123; seed <= 127; ++seed) {
+        const auto scores = continuousWindows(seed, cycles, shuffle);
+        std::cout << (scores.recall >= 0.75 && scores.overlap <= 0.25 ? "pass" : "miss") << '\n';
+      }
+    }
+  }
 }
 
 TEST(TemporalPoolingReplay, RetainsMoreWinnersThanTheSameLayerWithPoolingOff) {

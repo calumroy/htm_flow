@@ -776,18 +776,70 @@ roughly 0.5 MB per 3000 steps. The `prev2` scan only reads the newest few
 entries, so time cost is fine; memory is not. A ring buffer sized to a few
 timesteps' worth of entries would be enough.
 
-### Sequence boundaries are not explicit
+### Sequence boundaries
 
-The layer does not have a public sequence-reset operation.
+The layer learns from a continuous stream. It can learn the transition
+from the end of one pattern to the start of another. Do not mark that
+transition with a reset, a special input or an inserted pause.
 
-If training immediately changes from ABCD to EFGH, the layer can learn the
-transition D->E and treat both as one longer sequence.
+Two optional `sequence_memory` settings default to `false`:
 
-Tests currently use four empty inputs between named sequences to clear recent
-cell-state timestamps.
+- `use_learning_context`: predict and match segments using learning cells.
+  A burst still activates all cells but only its learning cell supplies
+  context.
+- `unique_sequence_targets`: start with empty segments and sample targets
+  without replacement in sequence memory and temporal pooling. Set thresholds
+  below the number of distinct cells available in the context.
 
-Applications need an explicit boundary input, a reset mechanism, or a data
-stream where cross-boundary transitions are intentional.
+### Choosing a learning cell after a burst
+
+1. Reinforce the strongest segment above the matching threshold.
+2. If none matches, use an unused cell if possible.
+3. Otherwise look for a cell with a free segment and a learned segment
+   whose live synapses all point to previously active columns. Ignore empty
+   segments. Prefer more matching target cells, then fewer used segments.
+4. If none qualifies, use the cell with the fewest used segments. Break
+   ties by the oldest available segment.
+
+Only step 1 reinforces an existing match. Step 3 learns the new context on
+a separate segment. It does not lower the threshold for prediction.
+
+### Does overlap mean the layer forgot a sequence?
+
+In the continuous replay test, a vertical line moves through positions 0–7.
+We score positions 0–3 as A and 4–7 as B. The layer never sees these labels.
+A column counts as pooled if it wins at least twice in the same window.
+Overlap is the number of shared pooled columns divided by the size of the
+smaller pool.
+
+With learning cells as context and seeds 123–127:
+
+- After 40 cycles in fixed order, A and B shared one or two columns
+  (11–25%). Every shared column won across a window edge and used at least
+  one of the same cells in both windows. Recall was 100%. Training on AB
+  or BA at random each cycle reduced overlap to zero.
+- After 100 cycles, overlap reached 44–60% in fixed order and 40–67%
+  with shuffled order. All ten trials exceeded the 25% limit, even though
+  recall stayed above 92%. The old allocator reached 20–30% in fixed order
+  and 0–10% in shuffled order. The new allocator made this worse.
+
+Fixed order gives the layer a real transition to learn between A and B.
+That explains some early sharing. The later loss of separation also occurs
+with shuffled input. Good recall alone misses this problem.
+
+In a separate 100-cycle check (seeds 123 and 124), setting
+`prev_predict_proximal_scale` to zero removed **all** pooled columns.
+Turning off only `active_predict_proximal_scale` left 44–56% overlap.
+Reinforcing predicted columns that lost inhibition helps form pools, but
+can also spread them across too many inputs. Disabling it is not a fix.
+
+```bash
+./build/htm_flow_tests --gtest_also_run_disabled_tests \
+  --gtest_filter=TemporalPoolingReplay.DISABLED_WindowOrderDiagnosis
+```
+
+Read the per-trial results. GoogleTest checks that the experiment ran
+and produced nonempty pools, not that every trial met both limits.
 
 ### Existing tests use different definitions of pooling
 

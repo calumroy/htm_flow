@@ -80,6 +80,8 @@ HTMLayer::HTMLayer(const HTMLayerConfig& cfg, const std::string& name)
           cfg_.min_num_syn_threshold,
           cfg_.new_syn_permanence,
           cfg_.connect_permanence,
+          cfg_.use_learning_context,
+          cfg_.unique_sequence_targets,
       }),
       predict_cells_calc_(sequence_pooler::PredictCellsCalculator::Config{
           num_columns_,
@@ -112,6 +114,7 @@ HTMLayer::HTMLayer(const HTMLayerConfig& cfg, const std::string& name)
           cfg_.min_num_syn_threshold,
           cfg_.new_syn_permanence,
           cfg_.connect_permanence,
+          cfg_.unique_sequence_targets,
       }) {
   if (cfg_.num_input_rows <= 0 || cfg_.num_input_cols <= 0 || cfg_.num_column_rows <= 0 || cfg_.num_column_cols <= 0 ||
       cfg_.pot_width <= 0 || cfg_.pot_height <= 0) {
@@ -131,11 +134,12 @@ HTMLayer::HTMLayer(const HTMLayerConfig& cfg, const std::string& name)
   // Initialize proximal permanence values to zero.
   std::fill(col_syn_perm_.begin(), col_syn_perm_.end(), 0.0f);
 
-  // Initialize distal synapses randomly once.
+  // Start with empty segments when targets must be distinct.
   const std::size_t distal_syn_count =
       static_cast<std::size_t>(num_columns_) * static_cast<std::size_t>(cfg_.cells_per_column) *
       static_cast<std::size_t>(cfg_.max_segments_per_cell) * static_cast<std::size_t>(cfg_.max_synapses_per_segment);
   distal_synapses_.resize(distal_syn_count);
+  if (cfg_.unique_sequence_targets) return;
 
   std::uniform_int_distribution<int> col_dis(0, num_columns_ - 1);
   std::uniform_int_distribution<int> cell_dis(0, cfg_.cells_per_column - 1);
@@ -530,7 +534,10 @@ void HTMLayer::step_once() {
     START_STOPWATCH();
     LOG(INFO, "Starting the sequence-pooler predict-cells calculation.");
   }
-  predict_cells_calc_.calculate_predict_cells(timestep_, active_cells_calc_.get_active_cells_time(), distal_synapses_);
+  // A burst activates every cell, but only one represents the new context.
+  const auto& context = cfg_.use_learning_context ? active_cells_calc_.get_learn_cells_time()
+                                                   : active_cells_calc_.get_active_cells_time();
+  predict_cells_calc_.calculate_predict_cells(timestep_, context, distal_synapses_);
   if (cfg_.log_timings) {
     STOP_STOPWATCH();
     PRINT_ELAPSED_TIME();

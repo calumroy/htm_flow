@@ -1,4 +1,5 @@
 #include <htm_flow/temporal_pooler/temporal_pooler.hpp>
+#include <htm_flow/sequence_pooler/distinct_targets.hpp>
 
 #include <algorithm>
 #include <cassert>
@@ -450,6 +451,12 @@ void TemporalPoolerCalculator::overwrite_segment_with_prev2(
   if (prev2_cells.empty()) {
     return;
   }
+  if (cfg_.unique_sequence_targets) {
+    const auto base = idx_cell_seg(origin_col, origin_cell, seg) * cfg_.max_synapses_per_segment;
+    sequence_pooler::sample_distinct_targets(prev2_cells, nullptr, &distal_synapses[base],
+        cfg_.max_synapses_per_segment, cfg_.new_syn_permanence, base + time_step);
+    return;
+  }
   for (int syn = 0; syn < cfg_.max_synapses_per_segment; ++syn) {
     const std::uint64_t seed =
         (static_cast<std::uint64_t>(time_step) << 32) ^
@@ -548,6 +555,7 @@ void TemporalPoolerCalculator::update_distal(int time_step,
                                  static_cast<std::size_t>(cfg_.max_synapses_per_segment));
           const DistalSynapse s = distal_synapses[idx];
           const int target_key = idx_cell_flat(s.target_col, s.target_cell);
+          if (cfg_.unique_sequence_targets && s.perm <= 0) continue;
           if (prev2_set.find(target_key) != prev2_set.end()) {
             float p = distal_synapses[idx].perm + cfg_.seq_permanence_inc;
             distal_synapses[idx].perm = (p > 1.0f) ? 1.0f : p;
@@ -557,7 +565,7 @@ void TemporalPoolerCalculator::update_distal(int time_step,
           }
 
           // Replace dead synapses with new connections to recent learning cells.
-          if (distal_synapses[idx].perm <= 0.0f && !prev2_cells.empty()) {
+          if (!cfg_.unique_sequence_targets && distal_synapses[idx].perm <= 0.0f && !prev2_cells.empty()) {
             const std::uint64_t seed =
                 static_cast<std::uint64_t>(col) * 1315423911u +
                 static_cast<std::uint64_t>(cell) * 2654435761u +
@@ -568,6 +576,12 @@ void TemporalPoolerCalculator::update_distal(int time_step,
             const auto& tgt = prev2_cells[pick];
             distal_synapses[idx] = DistalSynapse{tgt.first, tgt.second, cfg_.new_syn_permanence};
           }
+        }
+        if (cfg_.unique_sequence_targets) {
+          const auto base = idx_cell_seg(col, cell, best_seg) * cfg_.max_synapses_per_segment;
+          auto* segment = &distal_synapses[base];
+          sequence_pooler::sample_distinct_targets(prev2_cells, segment, segment,
+              cfg_.max_synapses_per_segment, cfg_.new_syn_permanence, base + time_step);
         }
         // GUI diagnostic only. This value does not affect learning.
         last_distal_update_time_[
