@@ -16,6 +16,8 @@
 #include <htm_flow/htm_layer.hpp>
 #include <utilities/sdr_inputs.hpp>
 
+#include "../../tools/diagnostics/pool_forecaster.hpp"
+
 namespace {
 
 // ── Suite-wide default configuration ────────────────────────────────
@@ -117,6 +119,44 @@ int count_learning_cells(const htm_gui::Snapshot& snap) {
 // =============================================================================
 // Basic Sanity Tests
 // =============================================================================
+
+TEST(PoolForecasterDiagnostic, UsesOnlyCompletedFutureWindows) {
+  // 1. Repeat A B C B D. Learn the three steps after each input.
+  // 2. Freeze the associations and ask twice at A, then again at B.
+  // Pass: A predicts pool B and endpoint B. The first B predicts no pool
+  // and endpoint D. Reading the forecast never advances the layer.
+  auto cfg = suiteConfig();
+  cfg.num_input_rows = cfg.num_column_rows = 1;
+  cfg.num_input_cols = cfg.num_column_cols = 4;
+  cfg.pot_width = cfg.inhibition_width = 1;
+  cfg.min_overlap = 1;
+  cfg.activation_threshold = cfg.min_num_syn_threshold = 0;
+  cfg.use_learning_context = cfg.unique_sequence_targets = true;
+  cfg.temp_enabled = false;
+  htm_flow::HTMLayer layer(cfg);
+  EXPECT_THROW(htm_flow::diagnostics::PoolForecaster(layer, layer, 1), std::invalid_argument);
+  htm_flow::diagnostics::PoolForecaster forecast(layer, layer, 3);
+  auto step = [&](int col) {
+    layer.set_input(create_vertical_line(4, 1, col));
+    layer.step();
+  };
+  for (int pass = 0; pass < 12; ++pass) {
+    for (int col : {0, 1, 2, 1, 3}) {
+      step(col);
+      forecast.observe();
+      if (layer.timestep() <= 3) EXPECT_TRUE(forecast.predict().endpoint.empty());
+    }
+  }
+  EXPECT_THROW(forecast.observe(), std::logic_error);
+  step(0);
+  const int now = layer.timestep();
+  EXPECT_EQ(forecast.predict().pool, std::vector<int>{1});
+  EXPECT_EQ(forecast.predict().endpoint, std::vector<int>{1});
+  EXPECT_EQ(layer.timestep(), now);
+  step(1);
+  EXPECT_TRUE(forecast.predict().pool.empty());
+  EXPECT_EQ(forecast.predict().endpoint, std::vector<int>{3});
+}
 
 TEST(HTMLayerIntegration, ColumnsActivateOnInput) {
   // Test that columns become active when given input with active bits.

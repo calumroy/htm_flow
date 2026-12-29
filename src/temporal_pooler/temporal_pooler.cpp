@@ -276,10 +276,8 @@ std::vector<std::pair<int, int>> TemporalPoolerCalculator::get_prev2_new_learn_c
   // - once you hit exactly `num_cells_needed` at some `latest_time_step`, also include any other
   //   cells that entered learning at that same timestep, then stop.
   //
-  // Why exclude cells active at (t-1)?
-  // The python comments call these "antepenultimate learning cells" (prev2). The goal is to bias
-  // new synapses toward cells that *entered* learning recently but are not simply the immediately
-  // previous active set, which helps create longer temporal links.
+  // Sequence memory already learns the transition from t-1. This scan
+  // includes entries at t and may reach back through several earlier steps.
   std::vector<std::pair<int, int>> out;
   out.reserve(static_cast<std::size_t>(num_cells_needed));
 
@@ -327,7 +325,7 @@ int TemporalPoolerCalculator::segment_num_synapses_active_prev2(
     int origin_col,
     int origin_cell,
     int seg) const {
-  // Count how many connected synapses in this segment end on cells in `prev2_set`.
+  // Matching includes positive permanence below the connection threshold.
   // Mirrors python `segmentNumSynapsesActive`.
   int count = 0;
   for (int syn = 0; syn < cfg_.max_synapses_per_segment; ++syn) {
@@ -431,13 +429,7 @@ void TemporalPoolerCalculator::overwrite_segment_with_prev2(
     int seg,
     const std::vector<std::pair<int, int>>& prev2_cells,
     std::vector<DistalSynapse>& distal_synapses) const {
-  // Fill the segment with a random-like selection of new synapses whose endpoints are
-  // chosen from `prev2_cells` (antepenultimate learning cells).
-  //
-  // Mirrors python `newRandomPrevActiveSynapses` (in this temporal pooler file).
-  //
-  // Implementation detail:
-  // - We use deterministic hashing instead of a shared RNG to remain thread-safe under taskflow.
+  // Sample candidate cells without sharing a random generator across tasks.
   if (prev2_cells.empty()) {
     return;
   }

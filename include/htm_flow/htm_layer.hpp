@@ -118,6 +118,9 @@ public:
   /// Get active-segment timestamps from the predict-cells stage.
   const std::vector<int>& active_segments_time() const { return predict_cells_calc_.get_active_segs_time(); }
 
+  /// A negative stamp means sequence memory has not claimed this segment.
+  const std::vector<int>& sequence_segments_time() const { return active_cells_calc_.get_learn_segs_time(); }
+
   /// Output dimensions for use as input to the next layer.
   int output_rows() const { return cfg_.num_column_rows; }
   int output_cols() const { return cfg_.num_column_cols * cfg_.cells_per_column; }

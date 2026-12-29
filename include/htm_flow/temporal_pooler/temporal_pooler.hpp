@@ -98,16 +98,10 @@ public:
   //   - If `seq_permanence_inc <= 0` (distal permanence increases disabled),
   //     update learning-entry tracking and support counts only.
   //
-  // What "prev2" is:
-  //   `get_prev2_new_learn_cells(t)` walks `learn_entry_log_` from newest to
-  //   oldest and collects cells that were not active at t-1. Because
-  //   `update_new_learn_cells_time(t)` has already appended this step's
-  //   entries, and a cell that entered learning at t was not active at t-1,
-  //   the collected cells are the ones that entered learning at t. So a TP
-  //   segment grown at t connects to the other cells active for the current
-  //   input. It fires the next time that input appears and predicts the cell
-  //   for the step after. That is the forward direction of
-  //   `prev_predict_proximal_scale`.
+  // "prev2" is a list of candidate targets, not a snapshot at t-2.
+  // Start with cells entering learning at t. Skip cells active at t-1.
+  // Include older entries if needed to fill the segment. These cells may
+  // never be active together, so a full segment need not fire on replay.
   //
   // Inputs:
   //   1. time_step

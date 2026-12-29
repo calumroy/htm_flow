@@ -1,5 +1,8 @@
 #include <gtest/gtest.h>
 
+#include <set>
+
+#include <htm_flow/sequence_pooler/predict_cells.hpp>
 #include <htm_flow/temporal_pooler/temporal_pooler.hpp>
 
 using temporal_pooler::TemporalPoolerCalculator;
@@ -16,6 +19,57 @@ inline int idx_cell_seg(int num_cells_per_col, int max_segments_per_cell, int co
 }
 
 } // namespace
+
+TEST(TemporalPooler, NewSegmentCanMixCellsFromDifferentSteps) {
+  // 1. Present A={0,1}, B={2,3,4}, C={5,6}. A sequence segment predicts cell 5 from B.
+  // 2. Replay each group after the pooler creates a second segment on cell 5.
+  // Pass: the new segment targets A and C, skips B and needs three targets together.
+  TemporalPoolerCalculator::Config cfg;
+  cfg.num_columns = 7;
+  cfg.cells_per_column = cfg.num_pot_synapses = 1;
+  cfg.max_segments_per_cell = 2;
+  cfg.max_synapses_per_segment = 4;
+  cfg.seq_permanence_inc = 0.1f;
+  cfg.new_syn_permanence = 0.3f;
+  cfg.connect_permanence = 0.2f;
+  cfg.unique_sequence_targets = true;
+  TemporalPoolerCalculator pooler(cfg);
+  sequence_pooler::PredictCellsCalculator predictor({7, 1, 2, 4, cfg.connect_permanence, 2});
+  const int sequence = idx_cell_seg(1, 2, 5, 0, 0);
+  const int pooling = idx_cell_seg(1, 2, 5, 0, 1);
+  std::vector<DistalSynapse> distal(7 * 2 * 4);
+  std::vector<int> cells(14, -1), claimed(14, -1), bursts(14, -1);
+  claimed[sequence] = 0;
+  for (int i = 0; i < 3; ++i) distal[sequence * 4 + i] = {2 + i, 0, 0.3f};
+  const auto step = [&](int t, const std::vector<std::pair<int, int>>& group) {
+    for (auto [col, cell] : group) cells[idx_cell_time(1, col, cell, 0)] = t;
+    predictor.calculate_predict_cells(t, cells, distal);
+    pooler.update_distal(t, group, cells, predictor.get_predict_cells_time(), cells,
+                         predictor.get_active_segs_time(), bursts, distal, claimed);
+  };
+  step(1, {{0, 0}, {1, 0}});
+  step(2, {{2, 0}, {3, 0}, {4, 0}});
+  ASSERT_EQ(predictor.get_active_segs_time()[sequence], 2);
+  step(3, {{5, 0}, {6, 0}});
+  std::set<int> targets;
+  for (int i = 0; i < 4; ++i) {
+    const auto& syn = distal[pooling * 4 + i];
+    ASSERT_GT(syn.perm, cfg.connect_permanence);
+    targets.insert(syn.target_col);
+  }
+  EXPECT_EQ(targets, (std::set<int>{0, 1, 5, 6}));
+  for (auto& stamp : cells) {
+    if (stamp > 0) stamp += 3;
+  }
+  for (int t = 4; t <= 6; ++t) {
+    predictor.calculate_predict_cells(t, cells, distal);
+    EXPECT_NE(predictor.get_active_segs_time()[pooling], t);
+  }
+  // Three connected targets together must fire the same segment.
+  cells[0] = cells[2] = cells[12] = 7;
+  predictor.calculate_predict_cells(7, cells, distal);
+  EXPECT_EQ(predictor.get_active_segs_time()[pooling], 7);
+}
 
 TEST(TemporalPooler, protects_sequence_segments_even_before_they_fire) {
   // 1. Reserve slot 0 for sequence memory. Let it match the pooling context.
