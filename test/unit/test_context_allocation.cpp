@@ -24,6 +24,18 @@ protected:
   }
 };
 
+TEST_F(ContextAllocation, UsesEmptySlotBeforePoolingSegment) {
+  // Slot 0 has no sequence timestamp but contains a live pooling target.
+  synapses[0] = {2, 0, 0.3f};
+  present({1}, 0, 1);
+}
+
+TEST_F(ContextAllocation, CanStillAllocateWhenBothSlotsContainPoolingTargets) {
+  synapses[0] = {2, 0, 0.3f};
+  synapses[2] = {3, 0, 0.3f};
+  present({1}, 0, 0);
+}
+
 TEST_F(ContextAllocation, ReusesRelatedCellWithoutReplacingItsSegment) {
   // 1. Give each cell a different predecessor.
   // 2. Repeat the second predecessor with different learning cells.

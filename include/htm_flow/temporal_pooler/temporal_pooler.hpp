@@ -1,5 +1,6 @@
 #pragma once
 
+#include <array>
 #include <cstdint>
 #include <unordered_set>
 #include <utility>
@@ -82,6 +83,8 @@ public:
     // The minimum permanence required for a distal synapse to be considered connected.
     float connect_permanence = 0.0f;
     bool unique_sequence_targets = false;
+    bool use_repeat_context = false;  // Use a single earlier group when a column wins again.
+    bool learn_disjoint_inputs = false;  // Allow backward proximal learning after disjoint groups.
   };
 
   explicit TemporalPoolerCalculator(const Config& cfg);
@@ -93,7 +96,8 @@ public:
   //   - If a cell is "active predictive" (predictive at t-1, active at t, and
   //     its column is not bursting at t),
   //     then reinforce a best-matching segment (based on the "prev2" learning
-  //     cells), otherwise reuse the oldest available segment. Never change
+  //     cells), otherwise try the oldest available segment. Repeat context
+  //     protects fired, reinforced segments from replacement. Never change
   //     a segment claimed by sequence memory.
   //   - If `seq_permanence_inc <= 0` (distal permanence increases disabled),
   //     update learning-entry tracking and support counts only.
@@ -166,7 +170,7 @@ public:
   // recorded by `update_distal()`. This is the active proximal-learning path used
   // by HTMLayer.
   //
-  // Proximal permanence can be increased in two cases:
+  // Proximal permanence can be increased in three cases:
   //   a. A column has active-predict support from `update_distal(support_time)`.
   //      Increase active proximal inputs by
   //      `spatial_permanence_inc * active_predict_proximal_scale`.
@@ -183,6 +187,10 @@ public:
   //      Case b extends pooling in both directions. See the note on
   //      `prev_predict_proximal_scale` in Config.
   //
+  //   c. With learn_disjoint_inputs, a correctly predicted winner may
+  //      learn the previous input after two steps without a recent repeat.
+  //      This uses the layer's proximal connection threshold.
+  //
   // Those optional arguments are needed for case b: they tell this function
   // which columns are active now and which columns were predicted.
   //
@@ -198,7 +206,7 @@ public:
   //
   //   3. col_syn_perm
   //      A 2D tensor (flattened) storing proximal permanence values. Updated
-  //      in-place for supported columns and currently active proximal inputs.
+  //      in-place for supported columns and eligible proximal inputs.
   //      Shape: (num_columns, num_pot_synapses). Values: [0,1].
   //
   //   4. col_active01
@@ -209,6 +217,10 @@ public:
   //      Optional predictive-cell time-history tensor. Used to find columns
   //      with a cell predictive at `support_time - 1`.
   //      Shape: (num_columns, cells_per_column, 2).
+  //
+  //   6. connected_perm
+  //      Proximal connection threshold. Older callers that omit it use
+  //      connect_permanence for the connection count.
   //
   // State used:
   //   - last_active_predict_support_by_column_ from `update_distal(support_time)`
@@ -230,7 +242,8 @@ public:
       const std::vector<int>& col_pot_inputs01,
       std::vector<float>& col_syn_perm,
       const std::vector<uint8_t>* col_active01 = nullptr,
-      const std::vector<int>* predict_cells_time = nullptr) const;
+      const std::vector<int>* predict_cells_time = nullptr,
+      float connected_perm = -1.0f);
 
   void set_min_num_syn_threshold(int threshold) { cfg_.min_num_syn_threshold = threshold; }
   void set_new_syn_permanence(float permanence) { cfg_.new_syn_permanence = permanence; }
@@ -323,6 +336,14 @@ private:
   static std::uint64_t splitmix64(std::uint64_t x);
   static std::size_t deterministic_pick(std::uint64_t seed, std::size_t mod);
 
+  using LearningGroup = std::vector<std::pair<int, int>>;
+  // Current learning cells and five preceding steps, owned by this layer.
+  std::array<LearningGroup, 6> recent_learning_;
+  // One byte per potential synapse, allocated only for disjoint learning.
+  std::vector<uint8_t> previous_inputs_;
+  int previous_input_time_ = -1;
+  bool learn_previous_input(int time, const std::vector<int>& inputs,
+                            const std::vector<float>& permanence, float threshold) const;
   Config cfg_;
 
   // GUI diagnostic only. Remove this with last_distal_update_time().

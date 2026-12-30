@@ -144,6 +144,8 @@ HTMLayerConfig parse_layer_node(const YAML::Node& node) {
   if (node["temporal_pooling"]) {
     const auto& tp = node["temporal_pooling"];
     cfg.temp_enabled = get_or(tp, "enabled", cfg.temp_enabled);
+    cfg.temp_use_repeat_context = get_or(tp, "use_repeat_context", cfg.temp_use_repeat_context);
+    cfg.temp_learn_disjoint_inputs = get_or(tp, "learn_disjoint_inputs", cfg.temp_learn_disjoint_inputs);
     cfg.temp_spatial_permanence_inc = get_or(tp, "spatial_permanence_inc", cfg.temp_spatial_permanence_inc);
     cfg.temp_active_predict_proximal_scale =
         get_or(tp, "active_predict_proximal_scale", cfg.temp_active_predict_proximal_scale);
@@ -365,6 +367,8 @@ void emit_layer_node(YAML::Emitter& out, const HTMLayerConfig& cfg, int layer_in
 
   out << YAML::Key << "temporal_pooling" << YAML::Value << YAML::BeginMap;
   out << YAML::Key << "enabled" << YAML::Value << cfg.temp_enabled;
+  out << YAML::Key << "use_repeat_context" << YAML::Value << cfg.temp_use_repeat_context;
+  out << YAML::Key << "learn_disjoint_inputs" << YAML::Value << cfg.temp_learn_disjoint_inputs;
   out << YAML::Key << "spatial_permanence_inc" << YAML::Value << cfg.temp_spatial_permanence_inc;
   out << YAML::Key << "active_predict_proximal_scale" << YAML::Value << cfg.temp_active_predict_proximal_scale;
   out << YAML::Key << "prev_predict_proximal_scale" << YAML::Value << cfg.temp_prev_predict_proximal_scale;

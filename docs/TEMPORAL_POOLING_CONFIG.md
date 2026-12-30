@@ -39,6 +39,19 @@ The pooler uses that prediction to decide whether to strengthen the
 column's proximal synapses to active bits of C.
 
 - `enabled` controls both proximal and distal pooling updates.
+- `use_repeat_context` defaults to false. Set it at startup with
+  `sequence_memory.unique_sequence_targets: true` to select cells that
+  learned together before a repeated win. See the [target selection
+  table](TEMPORAL_POOLER.md#which-cells-can-activate-a-new-segment).
+  It also protects previously fired and reinforced pooling segments
+  against unrelated replacements. The segment budget is unchanged.
+- `learn_disjoint_inputs` defaults to false. Set it at startup together
+  with `use_repeat_context` to allow correctly predicted winners to learn
+  the previous input when recent groups meet the
+  [overlap checks](TEMPORAL_POOLER.md#learning-a-shared-winner-from-disjoint-groups).
+  A qualifying winner earns one base increment on those synapses,
+  independent of the two scales below. This requires nonzero spatial
+  and sequence increments.
 - `spatial_permanence_inc` is the base increase for proximal synapses.
   This is separate from `spatial_learning.permanence_inc`.
 - `active_predict_proximal_scale` applies if the predicted cell is

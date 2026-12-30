@@ -283,17 +283,24 @@ int ActiveCellsCalculator::find_num_segs(int origin_col, int origin_cell) const 
 // Find the most unused segment from the cell's list of previous learning times for each
 // segment. Returns the index of the segment with the oldest (smallest) learning timestamp.
 // When all segments are occupied, the least-recently-used one is recycled for new learning.
-int ActiveCellsCalculator::find_least_used_seg(const std::vector<int>& learn_segs_time,
+int ActiveCellsCalculator::find_least_used_seg(const std::vector<DistalSynapse>& distal_synapses,
                                               int origin_col,
                                               int origin_cell) const {
   const int base = (origin_col * cfg_.cells_per_column + origin_cell) * cfg_.max_segments_per_cell;
   int least_seg = 0;
-  int oldest = learn_segs_time[static_cast<size_t>(base)];
-  for (int seg = 1; seg < cfg_.max_segments_per_cell; ++seg) {
-    const int t = learn_segs_time[static_cast<size_t>(base + seg)];
-    if (t < oldest) {
-      oldest = t;
-      least_seg = seg;
+  for (int seg = 0; seg < cfg_.max_segments_per_cell; ++seg) {
+    const int index = base + seg;
+    if (learn_segs_time_[index] < learn_segs_time_[base + least_seg]) least_seg = seg;
+
+    // A slot unused by sequence memory can still hold a pooling segment.
+    // In the zero-initialised layout, prefer a genuinely empty slot.
+    if (cfg_.unique_sequence_targets && learn_segs_time_[index] < 0) {
+      const auto first = distal_synapses.begin() +
+          static_cast<std::size_t>(index) * cfg_.max_synapses_per_segment;
+      if (std::none_of(first, first + cfg_.max_synapses_per_segment,
+                       [](const DistalSynapse& s) { return s.perm > 0; })) {
+        return seg;
+      }
     }
   }
   return least_seg;
@@ -354,12 +361,12 @@ std::tuple<int, int, bool> ActiveCellsCalculator::get_best_matching_cell(const s
     if (cell == 0 || num_segs < fewest_segs) {
       cell_least_used_seg = cell;
       fewest_segs = num_segs;
-      seg_least_used = find_least_used_seg(learn_segs_time_, origin_col, cell);
+      seg_least_used = find_least_used_seg(distal_synapses, origin_col, cell);
       const int base = (origin_col * cfg_.cells_per_column + cell) * cfg_.max_segments_per_cell;
       least_used_time = learn_segs_time_[static_cast<size_t>(base + seg_least_used)];
     } else if (num_segs == fewest_segs) {
       // Tie in segment count: prefer the cell whose least-used segment is older.
-      const int candidate_seg = find_least_used_seg(learn_segs_time_, origin_col, cell);
+      const int candidate_seg = find_least_used_seg(distal_synapses, origin_col, cell);
       const int base = (origin_col * cfg_.cells_per_column + cell) * cfg_.max_segments_per_cell;
       const int candidate_time = learn_segs_time_[static_cast<size_t>(base + candidate_seg)];
       if (candidate_time < least_used_time) {
@@ -390,7 +397,7 @@ std::tuple<int, int, bool> ActiveCellsCalculator::get_best_matching_cell(const s
     const int related = find_related_cell(distal_synapses, origin_col, time_step);
     if (related >= 0) {
       // Keep the old context intact. Learn the new one on a free segment.
-      return {related, find_least_used_seg(learn_segs_time_, origin_col, related), false};
+      return {related, find_least_used_seg(distal_synapses, origin_col, related), false};
     }
   }
   return {cell_least_used_seg, seg_least_used, false};

@@ -288,9 +288,9 @@ private:
   /// learning so that capacity is spread evenly.
   int find_num_segs(int origin_col, int origin_cell) const;
 
-  /// Return the segment with the oldest learning timestamp. When all
-  /// segments are occupied, the least-recently-used one is recycled.
-  int find_least_used_seg(const std::vector<int>& learn_segs_time,
+  /// Prefer an empty slot in the zero-initialised layout. Otherwise
+  /// return the segment with the oldest sequence learning timestamp.
+  int find_least_used_seg(const std::vector<DistalSynapse>& distal_synapses,
                           int origin_col,
                           int origin_cell) const;
 

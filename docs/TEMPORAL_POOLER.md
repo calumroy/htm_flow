@@ -84,6 +84,12 @@ all point to previously active columns. It learns the new context on a
 separate segment. Otherwise it prefers the cell with the fewest used
 segments. This choice affects which cells can predict the next input.
 
+Sequence memory and pooling write to the same slots. With
+`unique_sequence_targets`, synapses start empty. Within the selected
+cell, sequence memory first looks for a slot with no sequence timestamp
+and no positive permanences. If none exists, the oldest sequence timestamp
+still wins. In particular, a full cell can still lose a pooling segment.
+
 ## How one column can learn two inputs
 
 Suppose a cell in column 1 was predictive after A. The column wins for B
@@ -92,8 +98,10 @@ two kinds of synapse.
 
 ### Distal synapses: predict the column again
 
-`update_distal()` builds one list of candidate cells for the step.
-The code calls it `prev2`. It is **not** the state at `t-2`.
+By default, `update_distal()` builds a shared list of candidates from
+learning entries. The code calls this list `prev2`. It can mix steps.
+With `use_repeat_context`, the layer can choose a different group for
+each column as described below.
 The pooler then looks for cells that were predictive at `t-1`, are
 active at `t` and are not in a bursting column. For each such cell:
 
@@ -106,6 +114,12 @@ active at `t` and are not in a bursting column. For each such cell:
    other cells. Reuse empty synapses. Otherwise replace the eligible
    segment that fired least recently. With no eligible segment, skip
    the distal change. The column can still learn proximally.
+3. With `use_repeat_context`, skip an unmatched replacement if the chosen
+   slot has fired and more than `min_num_syn_threshold` synapses have
+   permanence strictly above `new_syn_permanence`. Matching updates still
+   proceed. This preserves reinforced contexts but can block a new one
+   even if a more recently active slot is weak. It does not suppress
+   penalties from sequence memory.
 
 ### Which cells can activate a new segment?
 
@@ -113,7 +127,47 @@ A synapse on a distal segment of cell X points to another cell, called
 its *target* in the code. Activity in the target helps predict X, not
 the other way round. The pooler can also select X itself.
 
-The pooler records each cell when it **enters** the learning state.
+With `temporal_pooling.use_repeat_context` enabled, the layer keeps the
+learning cells from the current and five preceding steps. If more than
+half the distinct learning columns at both t−3 and t−2 are shared, the
+pooler treats them as one run for a returning column. This requires a
+nonempty context at t−5. A continued win at t−1 takes priority.
+
+| First matching condition for the current column | Candidate learning cells at t |
+|---|---|
+| Won at t−1 | t−3 |
+| Won at either t−3 or t−2 and the groups share a majority | t−5 |
+| Won at t−2 | t−4 |
+| Won at t−3 in the interleaved case below | t−5 |
+| Another winner continued from t−1 | t−2 |
+| None of the above | Default entry history |
+
+For example, if two successive steps have 12 learning columns each,
+seven shared columns qualify. Six do not. The shared columns determine
+which earlier step to use. All candidates for that return come from the
+same step. The pooler never takes the union of their learning cells as
+targets. The test `JoinOnlyWhenBothGroupsShareAMajority` verifies firing
+on replay and checks the exact half-overlap case.
+
+An **interleaved return** is a second way to reach the older context.
+For the order X A B A C B, the final B has a winner from the first B.
+The two A groups must share a column. Each adjacent pair from the
+first A onward must be disjoint. C must also be disjoint from the
+first B, and the last B must be disjoint from the second A. X must
+be nonempty. These checks avoid extending every lookup to three steps.
+A nearer repeat anywhere in the current group blocks this fallback.
+See `InterleavedReturnNeedsAnEarlierRepeatAndNoNearerMatch`.
+
+Sequence memory already learns the immediate transition. Looking two
+steps before a previous win allows the pooler to use targets that were
+active together earlier. The chosen group controls matching, growth and
+reinforcement. The recent history is local to the layer and clears on
+a gap in pooling updates. No labels, lookahead or changes to the firing
+threshold are involved. See `RepeatContextUsesOneEarlierGroupPerSegment`
+in the [unit tests](../test/unit/test_temporal_pooler.cpp).
+
+For the default entry history, the pooler records each cell when it
+**enters** the learning state.
 Staying in that state does not create another entry. To select targets
 at `t`, it reads these entries from newest to oldest:
 
@@ -151,7 +205,7 @@ synapses are already connected.
 
 Back in the column 1 example, `update_proximal()` uses the prediction
 made **after B**, before seeing C.
-It increases permanence only to active bits of C. There are two cases:
+The default update strengthens active bits of C in two cases.
 
 - **Predicted and won:** If a predicted cell is active without a burst,
   strengthen the input the column already won for.
@@ -163,6 +217,37 @@ It increases permanence only to active bits of C. There are two cases:
 Each column gets at most one such increase per step, even if several
 cells predicted it. A prediction made after C is for the following input.
 It cannot justify learning C.
+
+### Learning a shared winner from disjoint groups
+
+The opt-in `learn_disjoint_inputs` update uses the same correctly predicted,
+non-bursting winners. It requires `use_repeat_context`. It stores one step
+of potential input activity per layer, one byte per potential synapse.
+All five groups from t−4 through t must be present. The learning columns
+at t−2 must be disjoint from the other four groups.
+
+Count distinct columns shared by t−1 and t−3 as returns, and distinct
+columns shared by t−1 and t as carryovers. If there are no returns, any
+number of carryovers is allowed. Otherwise allow only two overlaps in
+total. A column in all three groups counts once in each comparison.
+This experimental limit allows an isolated return to coexist with the
+first adjacent repeat while restricting further growth of a pool.
+See `SparseReturnAllowsLearningUntilMultipleWinnersCarryOver`.
+
+For each distinct learning column at t−1, count its active input bits
+from t−1 with permanence strictly above `overlap.connected_perm`, using
+the current permanences before the proximal pooling update. Compare
+the total against **all** potential active bits now on those same columns.
+Only when the first total is larger can a confirmed current winner learn
+its own previous input. This biases learning toward transitions from
+stronger input patterns. Equally dense inputs in a full receptive field
+cannot meet this condition.
+
+Eligible synapses earn one `spatial_permanence_inc` in addition to any
+ordinary current-input credit, capped at one. A gap breaks eligibility.
+Multiple cells in a column do not multiply the increase. No transient
+bonus is added to inhibition. The new winners must compete on later
+presentations. See `DisjointInputCreditRequiresPredictedWinAndStrongerPreviousInput`.
 
 ## How to test temporal pooling
 
