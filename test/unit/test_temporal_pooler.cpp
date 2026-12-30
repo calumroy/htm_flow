@@ -105,6 +105,60 @@ TEST(TemporalPooler, SparseReturnAllowsLearningUntilMultipleWinnersCarryOver) {
   }
 }
 
+TEST(TemporalPooler, FirstContinuationLearnsOnlyFromConfirmedTransition) {
+  // A cue precedes an intervening input, a predicted win and a carried cell.
+  // Replay the cue alone and check which segment actually fires.
+  enum Case { Normal, Disabled, MissedOnset, Unconfirmed, BurstOnset, BurstNow,
+              ChangedCell, Continued, SparseCue, Claimed };
+  for (Case scenario : {Normal, Disabled, MissedOnset, Unconfirmed, BurstOnset,
+                        BurstNow, ChangedCell, Continued, SparseCue, Claimed}) {
+    SCOPED_TRACE(scenario);
+    TemporalPoolerCalculator::Config cfg;
+    cfg.num_columns = 9;
+    cfg.cells_per_column = cfg.max_segments_per_cell = 2;
+    cfg.num_pot_synapses = 1;
+    cfg.max_synapses_per_segment = 3;
+    cfg.min_num_syn_threshold = 2;
+    cfg.spatial_permanence_inc = cfg.seq_permanence_inc = 0.1f;
+    cfg.new_syn_permanence = 0.3f;
+    cfg.connect_permanence = 0.2f;
+    cfg.unique_sequence_targets = cfg.use_repeat_context = true;
+    cfg.learn_disjoint_inputs = scenario != Disabled;
+    TemporalPoolerCalculator tp(cfg);
+    std::vector<DistalSynapse> distal(108);
+    std::vector<int> cells(36, -1), predictions(36, -1), bursts(18, -1);
+    std::vector<int> active(36, -1), claimed(36, -1);
+    const auto step = [&](int t, std::vector<std::pair<int, int>> group) {
+      for (auto [col, cell] : group) cells[idx_cell_time(2, col, cell, t % 2)] = t;
+      tp.update_distal(t, group, cells, predictions, cells, active, bursts, distal, claimed);
+    };
+    if (scenario == SparseCue) step(1, {{0, 0}, {1, 0}});
+    else step(1, {{0, 0}, {1, 0}, {2, 0}});
+    step(2, {{scenario == Continued ? 4 : 3, 0}});
+    if (scenario != MissedOnset) predictions[idx_cell_time(2, 4, 0, 0)] = 2;
+    if (scenario == BurstOnset) bursts[8] = 3;
+    step(3, {{4, 0}, {5, 0}, {6, 0}});
+    if (scenario != Unconfirmed) predictions[idx_cell_time(2, 7, 0, 0)] = 3;
+    if (scenario == BurstNow) bursts[8] = 4;
+    const int first = idx_cell_seg(2, 2, 4, 0, 0);
+    if (scenario == Claimed) claimed[first] = claimed[first + 1] = 3;
+    step(4, {{4, scenario == ChangedCell ? 1 : 0}, {7, 0}});
+
+    // A continuation without a fresh prediction earns no proximal credit.
+    std::vector<float> perm(9, 0.0f);
+    tp.update_proximal(4, std::vector<int>(9, 1), perm);
+    EXPECT_FLOAT_EQ(perm[4], 0.0f);
+    EXPECT_EQ(perm[7] > 0.0f, scenario != Unconfirmed);
+    sequence_pooler::PredictCellsCalculator predictor({9, 2, 2, 3, 0.2f, 2});
+    std::vector<int> replay(36, -1);
+    for (int col : {0, 1, 2}) replay[idx_cell_time(2, col, 0, 0)] = 5;
+    predictor.calculate_predict_cells(5, replay, distal);
+    const auto& fired = predictor.get_active_segs_time();
+    EXPECT_EQ(std::find(fired.begin() + first, fired.begin() + first + 4, 5)
+                  != fired.begin() + first + 4, scenario == Normal);
+  }
+}
+
 TEST(TemporalPooler, InterleavedReturnNeedsAnEarlierRepeatAndNoNearerMatch) {
   // Replay the initial context after X A B A C B. Remove the second A,
   // or let another column carry over from C. Neither should learn X.

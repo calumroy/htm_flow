@@ -51,7 +51,9 @@ column's proximal synapses to active bits of C.
   [overlap checks](TEMPORAL_POOLER.md#learning-a-shared-winner-from-disjoint-groups).
   A qualifying winner earns one base increment on those synapses,
   independent of the two scales below. This requires nonzero spatial
-  and sequence increments.
+  and sequence increments. The same flag also permits a
+  [distal update on the first continuation](TEMPORAL_POOLER.md#learning-across-the-first-continuation)
+  when another predicted winner confirms the transition.
 - `spatial_permanence_inc` is the base increase for proximal synapses.
   This is separate from `spatial_learning.permanence_inc`.
 - `active_predict_proximal_scale` applies if the predicted cell is

@@ -618,6 +618,16 @@ void TemporalPoolerCalculator::update_distal(int time_step,
     for (const auto& cc : group) keys.insert(idx_cell_flat(cc.first, cc.second));
   }
 
+  // A carried winner may have no prediction for the second input.
+  // Require another correctly predicted winner to confirm the transition.
+  const bool confirmed_transition = cfg_.learn_disjoint_inputs && carried &&
+      !recent_learning_[2].empty() &&
+      contexts[1].size() > static_cast<std::size_t>(cfg_.min_num_syn_threshold) &&
+      std::any_of(new_learn_cells_list.begin(), new_learn_cells_list.end(), [&](const auto& cc) {
+        return repeat_gap[cc.first] != 1 && check_cell_active_predict(
+            active_cells_time, predict_cells_time, burst_cols_time, cc.first, cc.second, time_step);
+      });
+
   // Step B: per-cell updates (parallel and race-free).
   const int num_cells = cfg_.num_columns * cfg_.cells_per_column;
   std::vector<uint8_t> active_predict_cells(static_cast<std::size_t>(num_cells), 0);
@@ -633,8 +643,20 @@ void TemporalPoolerCalculator::update_distal(int time_step,
       active_predict_cells[static_cast<std::size_t>(flat)] = 1;
     }
 
-    // If active predictive now, reinforce/create synapses connected to prev2 learning cells.
-    if (active_predict) {
+    // Only the first continuation of the same predicted cell can learn
+    // from the earlier group. This is distal evidence only. It grants
+    // neither a new prediction nor proximal credit for the continuation.
+    const bool first_continuation = !active_predict && confirmed_transition &&
+        repeat_gap[col] == 1 &&
+        check_cell_time(active_cells_time, col, cell, time_step) &&
+        check_cell_time(active_cells_time, col, cell, time_step - 1) &&
+        !contains_column(recent_learning_[2], col) &&
+        check_cell_time(learn_cells_time, col, cell, time_step) &&
+        check_cell_time(learn_cells_time, col, cell, time_step - 1) &&
+        !check_column_time(burst_cols_time, col, time_step) &&
+        !check_column_time(burst_cols_time, col, time_step - 1) &&
+        check_cell_predict(predict_cells_time, col, cell, time_step - 2);
+    if (active_predict || first_continuation) {
       const int gap = cfg_.use_repeat_context ? repeat_gap[col] : 0;
       const auto& prev2_cells = gap ? recent_learning_[gap + 2] : fallback;
       const auto& prev2_set = contexts[gap];

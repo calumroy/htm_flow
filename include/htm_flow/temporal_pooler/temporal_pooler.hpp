@@ -99,6 +99,9 @@ public:
   //     cells), otherwise try the oldest available segment. Repeat context
   //     protects fired, reinforced segments from replacement. Never change
   //     a segment claimed by sequence memory.
+  //   - With learn_disjoint_inputs, the first continuation of a predicted
+  //     cell can learn distally when a new, independently predicted winner
+  //     confirms the transition. This grants no proximal credit.
   //   - If `seq_permanence_inc <= 0` (distal permanence increases disabled),
   //     update learning-entry tracking and support counts only.
   //

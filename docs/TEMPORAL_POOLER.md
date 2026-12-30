@@ -121,6 +121,29 @@ active at `t` and are not in a bursting column. For each such cell:
    even if a more recently active slot is weak. It does not suppress
    penalties from sequence memory.
 
+### Learning across the first continuation
+
+When `learn_disjoint_inputs` is enabled, the first continuation of a
+correctly predicted win can also update a distal segment. This addresses
+a case where the cell stayed active without a fresh prediction and
+could never learn the transition from the earlier cue.
+
+For an update at t, all these conditions must hold.
+
+- The column was absent from the nonempty group at t−2. The same cell
+  was predictive at t−2, then active and learning at both t−1 and t.
+  Neither win was a burst.
+- A different column that was absent at t−1 wins at t with a correct
+  prediction and no burst. This gives independent evidence for the transition.
+- The group at t−3 contains more than `min_num_syn_threshold` distinct
+  target cells. The same matching, allocation and protection rules apply.
+
+The extra update learns from t−3. It cannot set the prediction flag,
+grant active-predict proximal credit or authorise a third consecutive
+win. A fresh prediction can still qualify through the ordinary rule.
+See `FirstContinuationLearnsOnlyFromConfirmedTransition` for a cue
+replay and negative controls.
+
 ### Which cells can activate a new segment?
 
 A synapse on a distal segment of cell X points to another cell, called
