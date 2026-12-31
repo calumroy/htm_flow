@@ -78,10 +78,8 @@ bool TemporalPoolerCalculator::learn_previous_input(
     if (share_column(groups[2], groups[age])) return false;
   }
 
-  // Compare the two inputs on the same receptive fields. Require more
-  // connected evidence for the previous input than the current input
-  // could supply even with every active potential synapse connected.
-  std::size_t connected = 0, potential = 0;
+  // Compare both inputs on the previous winners' receptive fields.
+  std::size_t connected = 0, previous = 0, potential = 0;
   int returns = 0, carried = 0;
   std::unordered_set<int> counted;
   for (const auto& cc : groups[1]) {
@@ -94,11 +92,37 @@ bool TemporalPoolerCalculator::learn_previous_input(
     const std::size_t base = static_cast<std::size_t>(cc.first) * cfg_.num_pot_synapses;
     for (int syn = 0; syn < cfg_.num_pot_synapses; ++syn) {
       const auto idx = base + syn;
+      previous += previous_inputs_[idx] == 1;
       connected += previous_inputs_[idx] && permanence[idx] > threshold;
       potential += inputs[idx] == 1;
     }
   }
-  return connected > potential;
+  if (connected > potential) return true;
+
+  // Bootstrap a first shared winner only when the previous pattern is
+  // denser and mostly connected. Once columns repeat, use the stricter
+  // comparison above to avoid merging already established pools.
+  if (returns || carried || previous <= potential || 2 * connected <= previous) return false;
+
+  // All current learning columns must have been correctly predicted.
+  // A majority must already connect to every active bit in their field.
+  counted.clear();
+  std::size_t complete = 0;
+  for (const auto& cc : groups[0]) {
+    const int col = cc.first;
+    if (!counted.insert(col).second) continue;
+    if (!last_active_predict_support_by_column_[col]) return false;
+    const auto base = static_cast<std::size_t>(col) * cfg_.num_pot_synapses;
+    int active = 0, matches = 0;
+    for (int syn = 0; syn < cfg_.num_pot_synapses; ++syn) {
+      const auto idx = base + syn;
+      if (inputs[idx] != 1) continue;
+      ++active;
+      matches += permanence[idx] > threshold;
+    }
+    complete += active > 0 && matches == active;
+  }
+  return 2 * complete > counted.size();
 }
 
 // Increase proximal permanence for columns supported by distal temporal pooling.
@@ -422,9 +446,10 @@ std::pair<int, bool> TemporalPoolerCalculator::select_pooling_segment(
     const std::unordered_set<int>& prev2_set,
     const std::vector<int>& active_segs_time,
     const std::vector<int>& learn_segs_time,
-    int origin_col, int origin_cell) const {
+    int origin_col, int origin_cell, bool consecutive) const {
   const int base = idx_cell_seg(origin_col, origin_cell, 0);
   int oldest = -1;
+  int last_empty = -1;
   int best_seg = -1;
   int best_cnt = cfg_.min_num_syn_threshold;
   for (int seg = 0; seg < cfg_.max_segments_per_cell; ++seg) {
@@ -434,13 +459,25 @@ std::pair<int, bool> TemporalPoolerCalculator::select_pooling_segment(
     if (oldest < 0 || active_segs_time[base + seg] < active_segs_time[base + oldest]) {
       oldest = seg;
     }
+    // Ordinary writes break never-fired ties at the first slot. Put
+    // consecutive wins at the other end so their cue can survive an
+    // unrelated write before it has had a chance to fire.
+    if (cfg_.learn_disjoint_inputs && consecutive && active_segs_time[base + seg] < 0) {
+      const auto first = distal_synapses.begin() +
+          static_cast<std::size_t>(base + seg) * cfg_.max_synapses_per_segment;
+      if (std::none_of(first, first + cfg_.max_synapses_per_segment,
+                       [](const DistalSynapse& s) { return s.perm > 0.0f; })) {
+        last_empty = seg;
+      }
+    }
     const int cnt = segment_num_synapses_active_prev2(distal_synapses, prev2_set, origin_col, origin_cell, seg);
     if (cnt > best_cnt) {
       best_cnt = cnt;
       best_seg = seg;
     }
   }
-  return {best_seg >= 0 ? best_seg : oldest, best_seg >= 0};
+  if (best_seg >= 0) return {best_seg, true};
+  return {last_empty >= 0 ? last_empty : oldest, false};
 }
 
 void TemporalPoolerCalculator::get_segment_active_synapses(const std::vector<DistalSynapse>& distal_synapses,
@@ -661,7 +698,7 @@ void TemporalPoolerCalculator::update_distal(int time_step,
       const auto& prev2_cells = gap ? recent_learning_[gap + 2] : fallback;
       const auto& prev2_set = contexts[gap];
       const auto [best_seg, matched] = select_pooling_segment(
-          distal_synapses, prev2_set, active_segs_time, learn_segs_time, col, cell);
+          distal_synapses, prev2_set, active_segs_time, learn_segs_time, col, cell, gap == 1);
       if (best_seg < 0) return;
       if (cfg_.use_repeat_context && !matched) {
         // A fired segment with enough reinforced targets can still

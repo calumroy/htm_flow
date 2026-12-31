@@ -313,7 +313,7 @@ private:
       const std::unordered_set<int>& prev2_set,
       const std::vector<int>& active_segs_time,
       const std::vector<int>& learn_segs_time,
-      int origin_col, int origin_cell) const;
+      int origin_col, int origin_cell, bool consecutive) const;
 
   void get_segment_active_synapses(const std::vector<sequence_pooler::DistalSynapse>& distal_synapses,
                                    const std::vector<int>& active_cells_time,

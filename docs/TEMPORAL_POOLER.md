@@ -112,8 +112,15 @@ active at `t` and are not in a bursting column. For each such cell:
    it need not be connected yet.
 2. On a match, increase permanence to the candidates and decrease it to
    other cells. Reuse empty synapses. Otherwise replace the eligible
-   segment that fired least recently. With no eligible segment, skip
-   the distal change. The column can still learn proximally.
+   segment that fired least recently. Ties normally favour the first
+   slot. With `learn_disjoint_inputs`, a column that also won at t−1
+   takes the last eligible empty slot first. Empty here means no firing
+   history and no positive synapses. This gives the earlier cue a chance
+   to survive the next unrelated write, which starts at the other end.
+   Matching segments still take priority. With no empty slot the original
+   replacement rule applies. With no eligible segment, skip the distal
+   change. The column can still learn proximally. See
+   `ConsecutiveWinKeepsCueThroughUnrelatedWriteBeforeReplay`.
 3. With `use_repeat_context`, skip an unmatched replacement if the chosen
    slot has fired and more than `min_num_syn_threshold` synapses have
    permanence strictly above `new_syn_permanence`. Matching updates still
@@ -261,10 +268,25 @@ For each distinct learning column at t−1, count its active input bits
 from t−1 with permanence strictly above `overlap.connected_perm`, using
 the current permanences before the proximal pooling update. Compare
 the total against **all** potential active bits now on those same columns.
-Only when the first total is larger can a confirmed current winner learn
-its own previous input. This biases learning toward transitions from
-stronger input patterns. Equally dense inputs in a full receptive field
-cannot meet this condition.
+If the first total is larger, confirmed current winners may learn their
+own previous input.
+
+When that comparison fails, a second check allows the first shared
+winner to form. It requires all of the following conditions.
+
+- There are no returns and no carryovers.
+- On the previous winners' fields, the previous input has more active
+  bits than the current input. More than half of those previous bits
+  are connected.
+- Every distinct current learning column has a correct prediction.
+  More than half of those columns have at least one active input bit
+  and connect to every active bit in their own field.
+
+This lets established winners learn a denser preceding input even if
+that input still has some weak connections. Once a column repeats,
+only the original comparison can extend the pool. Neither check admits
+equal densities in full receptive fields. The majority requirements
+are experimental. See `FirstSharedWinnerRequiresPredictedAndConnectedColumns`.
 
 Eligible synapses earn one `spatial_permanence_inc` in addition to any
 ordinary current-input credit, capped at one. A gap breaks eligibility.

@@ -67,6 +67,54 @@ TEST(TemporalPooler, DisjointInputCreditRequiresPredictedWinAndStrongerPreviousI
   }
 }
 
+TEST(TemporalPooler, FirstSharedWinnerRequiresPredictedAndConnectedColumns) {
+  // At t=4 the winners connect to 8 of 12 active inputs. This is
+  // below the usual gate of >9. At t=5 two of three winners see all
+  // three active bits. Check credit on the bit present only at t=4.
+  enum Case { Normal, HalfConnected, EqualDensity, MissingPrediction, WeakWinners, Carry, Return };
+  for (Case scenario : {Normal, HalfConnected, EqualDensity, MissingPrediction, WeakWinners, Carry, Return}) {
+    SCOPED_TRACE(scenario);
+    TemporalPoolerCalculator::Config cfg;
+    cfg.num_columns = 9;
+    cfg.cells_per_column = cfg.max_segments_per_cell = 1;
+    cfg.max_synapses_per_segment = cfg.num_pot_synapses = 4;
+    cfg.unique_sequence_targets = cfg.use_repeat_context = cfg.learn_disjoint_inputs = true;
+    cfg.spatial_permanence_inc = 0.12f;
+    cfg.seq_permanence_inc = 0.1f;
+    cfg.new_syn_permanence = 0.3f;
+    cfg.connect_permanence = 0.2f;
+    TemporalPoolerCalculator tp(cfg);
+    std::vector<int> cells(18, -1), predictions(18, -1), bursts(18, -1), segments(9, -1);
+    std::vector<DistalSynapse> distal(36);
+    std::vector<float> perm(36, 0.0f);
+    for (int i = 0; i < (scenario == HalfConnected ? 6 : 8); ++i) perm[12 + i] = 0.5f;
+    for (int col : {6, 7}) {
+      for (int bit = 0; bit < 3; ++bit) perm[4 * col + bit] = 0.5f;
+    }
+    if (scenario == WeakWinners) perm[30] = 0.3f;
+    for (int t = 1; t <= 5; ++t) {
+      std::vector<std::pair<int, int>> group{{t - 1, 0}};
+      if (t == 2 && scenario == Return) group = {{3, 0}};
+      if (t == 4) group = {{3, 0}, {4, 0}, {5, 0}};
+      if (t == 5) {
+        group = {{6, 0}, {7, 0}, {scenario == Carry ? 5 : 8, 0}};
+        for (auto cc : group) predictions[2 * cc.first] = 4;
+        if (scenario == MissingPrediction) predictions[16] = -1;
+      }
+      for (auto cc : group) cells[2 * cc.first + t % 2] = t;
+      tp.update_distal(t, group, cells, predictions, cells, segments, bursts, distal);
+      std::vector<int> inputs(36, 1);
+      if (t != 4) {
+        for (int col = 0; col < 9; ++col) {
+          if (scenario != EqualDensity || col >= 6) inputs[4 * col + 3] = 0;
+        }
+      }
+      tp.update_proximal(t, inputs, perm, nullptr, nullptr, 0.3f);
+    }
+    EXPECT_FLOAT_EQ(perm[27], scenario == Normal ? 0.12f : 0.0f);
+  }
+}
+
 TEST(TemporalPooler, SparseReturnAllowsLearningUntilMultipleWinnersCarryOver) {
   // Column 1 returns after a gap. One adjacent repeat can coexist
   // with that return, but two adjacent repeats close the exception.
@@ -157,6 +205,47 @@ TEST(TemporalPooler, FirstContinuationLearnsOnlyFromConfirmedTransition) {
     EXPECT_EQ(std::find(fired.begin() + first, fired.begin() + first + 4, 5)
                   != fired.begin() + first + 4, scenario == Normal);
   }
+}
+
+TEST(TemporalPooler, ConsecutiveWinKeepsCueThroughUnrelatedWriteBeforeReplay) {
+  // Column 2 wins twice and learns cue 0. Before that cue returns,
+  // another predicted win learns cue 3. Slot 2 belongs to sequence memory.
+  TemporalPoolerCalculator::Config cfg;
+  cfg.num_columns = 5;
+  cfg.cells_per_column = cfg.num_pot_synapses = cfg.max_synapses_per_segment = 1;
+  cfg.max_segments_per_cell = 3;
+  cfg.min_num_syn_threshold = 0;
+  cfg.seq_permanence_inc = 0.1f;
+  cfg.new_syn_permanence = 0.3f;
+  cfg.connect_permanence = 0.2f;
+  cfg.unique_sequence_targets = cfg.use_repeat_context = cfg.learn_disjoint_inputs = true;
+  TemporalPoolerCalculator tp(cfg);
+  std::vector<DistalSynapse> distal(15);
+  std::vector<int> cells(10, -1), predictions(10, -1), bursts(10, -1);
+  std::vector<int> active(15, -1), claimed(15, -1);
+  const int first = idx_cell_seg(1, 3, 2, 0, 0);
+  claimed[first + 2] = 1;
+  const auto step = [&](int t, std::vector<std::pair<int, int>> group) {
+    for (auto cc : group) cells[2 * cc.first + t % 2] = t;
+    tp.update_distal(t, group, cells, predictions, cells, active, bursts, distal, claimed);
+  };
+  step(1, {{0, 0}});
+  step(2, {{1, 0}});
+  step(3, {{2, 0}});
+  predictions[4] = 3;
+  step(4, {{2, 0}});
+  step(5, {{3, 0}});
+  step(6, {{4, 0}});
+  predictions[4] = 6;
+  step(7, {{2, 0}, {4, 0}});
+  EXPECT_EQ(distal[first].target_col, 3);
+  EXPECT_FLOAT_EQ(distal[first].perm, 0.3f);
+  EXPECT_FLOAT_EQ(distal[first + 2].perm, 0.0f);
+  sequence_pooler::PredictCellsCalculator predictor({5, 1, 3, 1, 0.2f, 0});
+  std::vector<int> replay(10, -1);
+  replay[0] = 8;
+  predictor.calculate_predict_cells(8, replay, distal);
+  EXPECT_EQ(predictor.get_active_segs_time()[first + 1], 8);
 }
 
 TEST(TemporalPooler, InterleavedReturnNeedsAnEarlierRepeatAndNoNearerMatch) {
