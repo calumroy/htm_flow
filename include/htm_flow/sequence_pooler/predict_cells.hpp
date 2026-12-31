@@ -34,6 +34,7 @@ public:
     int max_synapses_per_segment = 0;
     float connect_permanence = 0.0f;
     int activation_threshold = 0;
+    bool distinct_targets = false;  // Scale the threshold with the live synapses.
   };
 
   explicit PredictCellsCalculator(const Config& cfg);

@@ -1,4 +1,5 @@
 #include <htm_flow/sequence_pooler/predict_cells.hpp>
+#include <htm_flow/sequence_pooler/distinct_targets.hpp>
 
 #include <cassert>
 #include <taskflow/algorithm/for_each.hpp>
@@ -172,9 +173,11 @@ void PredictCellsCalculator::calculate_predict_cells(int time_step,
             const int prediction_level =
                 count_active_connected_synapses(active_cells_time, distal_synapses, time_step, c, cell, seg);
 
-            if (prediction_level > cfg_.activation_threshold) {
+            const int segment_flat = idx_cell_seg(c, cell, seg);
+            const auto base = static_cast<std::size_t>(segment_flat) * cfg_.max_synapses_per_segment;
+            if (exceeds_threshold(prediction_level, &distal_synapses[base], cfg_.max_synapses_per_segment,
+                                  cfg_.activation_threshold, cfg_.distinct_targets)) {
               set_active_seg(c, cell, seg, time_step);
-              const int segment_flat = idx_cell_seg(c, cell, seg);
               std::uint64_t* bits =
                   &current_active_segment_syn_bits_[static_cast<std::size_t>(segment_flat) *
                                                     synapse_words_per_segment_];

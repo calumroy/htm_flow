@@ -1,4 +1,5 @@
 #include <htm_flow/temporal_pooler/temporal_pooler.hpp>
+#include <htm_flow/sequence_pooler/distinct_targets.hpp>
 
 #include <algorithm>
 #include <cassert>
@@ -355,19 +356,20 @@ int TemporalPoolerCalculator::get_best_matching_segment_prev2(const std::vector<
   //
   // We intentionally allow sub-connected synapses here (perm > 0) so temporal-pool segments
   // are reusable while they are still climbing toward connect_permanence.
-  int best_seg = 0;
+  int best_seg = -1;
   int best_cnt = -1;
   for (int seg = 0; seg < cfg_.max_segments_per_cell; ++seg) {
     const int cnt = segment_num_synapses_active_prev2(distal_synapses, prev2_set, origin_col, origin_cell, seg);
-    if (cnt > best_cnt) {
+    const auto base = static_cast<std::size_t>(idx_cell_seg(origin_col, origin_cell, seg)) *
+                      cfg_.max_synapses_per_segment;
+    if (cnt > best_cnt &&
+        sequence_pooler::exceeds_threshold(cnt, &distal_synapses[base], cfg_.max_synapses_per_segment,
+                                           cfg_.min_num_syn_threshold, cfg_.distinct_targets)) {
       best_cnt = cnt;
       best_seg = seg;
     }
   }
-  if (best_cnt > cfg_.min_num_syn_threshold) {
-    return best_seg;
-  }
-  return -1;
+  return best_seg;
 }
 
 void TemporalPoolerCalculator::get_segment_active_synapses(const std::vector<DistalSynapse>& distal_synapses,
@@ -448,6 +450,14 @@ void TemporalPoolerCalculator::overwrite_segment_with_prev2(
   // Implementation detail:
   // - We use deterministic hashing instead of a shared RNG to remain thread-safe under taskflow.
   if (prev2_cells.empty()) {
+    return;
+  }
+  if (cfg_.distinct_targets) {
+    const auto base = static_cast<std::size_t>(idx_cell_seg(origin_col, origin_cell, seg)) *
+                      cfg_.max_synapses_per_segment;
+    sequence_pooler::sample_distinct_targets(prev2_cells, nullptr, &distal_synapses[base],
+                                             cfg_.max_synapses_per_segment, cfg_.new_syn_permanence,
+                                             base + static_cast<std::size_t>(time_step));
     return;
   }
   for (int syn = 0; syn < cfg_.max_synapses_per_segment; ++syn) {
@@ -547,6 +557,7 @@ void TemporalPoolerCalculator::update_distal(int time_step,
                                  static_cast<std::size_t>(cfg_.max_segments_per_cell),
                                  static_cast<std::size_t>(cfg_.max_synapses_per_segment));
           const DistalSynapse s = distal_synapses[idx];
+          if (cfg_.distinct_targets && s.perm <= 0.0f) continue;  // An empty slot has no target.
           const int target_key = idx_cell_flat(s.target_col, s.target_cell);
           if (prev2_set.find(target_key) != prev2_set.end()) {
             float p = distal_synapses[idx].perm + cfg_.seq_permanence_inc;
@@ -557,7 +568,7 @@ void TemporalPoolerCalculator::update_distal(int time_step,
           }
 
           // Replace dead synapses with new connections to recent learning cells.
-          if (distal_synapses[idx].perm <= 0.0f && !prev2_cells.empty()) {
+          if (!cfg_.distinct_targets && distal_synapses[idx].perm <= 0.0f && !prev2_cells.empty()) {
             const std::uint64_t seed =
                 static_cast<std::uint64_t>(col) * 1315423911u +
                 static_cast<std::uint64_t>(cell) * 2654435761u +
@@ -568,6 +579,13 @@ void TemporalPoolerCalculator::update_distal(int time_step,
             const auto& tgt = prev2_cells[pick];
             distal_synapses[idx] = DistalSynapse{tgt.first, tgt.second, cfg_.new_syn_permanence};
           }
+        }
+        if (cfg_.distinct_targets) {
+          DistalSynapse* segment = &distal_synapses[static_cast<std::size_t>(idx_cell_seg(col, cell, best_seg)) *
+                                                    cfg_.max_synapses_per_segment];
+          sequence_pooler::sample_distinct_targets(prev2_cells, segment, segment, cfg_.max_synapses_per_segment,
+                                                   cfg_.new_syn_permanence,
+                                                   static_cast<std::size_t>(flat) + static_cast<std::size_t>(time_step));
         }
         // GUI diagnostic only. This value does not affect learning.
         last_distal_update_time_[

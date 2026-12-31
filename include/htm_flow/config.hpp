@@ -110,6 +110,7 @@ struct HTMLayerConfig {
   // --------------------------------------------------------------------------
   bool log_timings = false;  ///< Log per-stage timing information for profiling
   std::optional<std::uint32_t> random_seed;  ///< Optional deterministic layer seed
+  bool distinct_distal_targets = false;  ///< A distal segment connects to each cell at most once.
 };
 
 /// Configuration for an HTM region (a stack of layers).

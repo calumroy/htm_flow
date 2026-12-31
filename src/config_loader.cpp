@@ -118,6 +118,7 @@ HTMLayerConfig parse_layer_node(const YAML::Node& node) {
   // Sequence pooler
   if (node["sequence_memory"]) {
     const auto& seq = node["sequence_memory"];
+    cfg.distinct_distal_targets = get_or(seq, "distinct_distal_targets", cfg.distinct_distal_targets);
     cfg.cells_per_column = get_or(seq, "cells_per_column", cfg.cells_per_column);
     cfg.max_segments_per_cell = get_or(seq, "max_segments_per_cell", cfg.max_segments_per_cell);
     cfg.max_synapses_per_segment = get_or(seq, "max_synapses_per_segment", cfg.max_synapses_per_segment);
@@ -348,6 +349,7 @@ void emit_layer_node(YAML::Emitter& out, const HTMLayerConfig& cfg, int layer_in
   out << YAML::EndMap;
 
   out << YAML::Key << "sequence_memory" << YAML::Value << YAML::BeginMap;
+  out << YAML::Key << "distinct_distal_targets" << YAML::Value << cfg.distinct_distal_targets;
   out << YAML::Key << "cells_per_column" << YAML::Value << cfg.cells_per_column;
   out << YAML::Key << "max_segments_per_cell" << YAML::Value << cfg.max_segments_per_cell;
   out << YAML::Key << "max_synapses_per_segment" << YAML::Value << cfg.max_synapses_per_segment;

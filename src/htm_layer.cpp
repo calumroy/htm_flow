@@ -80,6 +80,7 @@ HTMLayer::HTMLayer(const HTMLayerConfig& cfg, const std::string& name)
           cfg_.min_num_syn_threshold,
           cfg_.new_syn_permanence,
           cfg_.connect_permanence,
+          cfg_.distinct_distal_targets,
       }),
       predict_cells_calc_(sequence_pooler::PredictCellsCalculator::Config{
           num_columns_,
@@ -88,6 +89,7 @@ HTMLayer::HTMLayer(const HTMLayerConfig& cfg, const std::string& name)
           cfg_.max_synapses_per_segment,
           cfg_.connect_permanence,
           cfg_.activation_threshold,
+          cfg_.distinct_distal_targets,
       }),
       seq_learn_calc_(sequence_pooler::SequenceLearningCalculator::Config{
           num_columns_,
@@ -112,6 +114,7 @@ HTMLayer::HTMLayer(const HTMLayerConfig& cfg, const std::string& name)
           cfg_.min_num_syn_threshold,
           cfg_.new_syn_permanence,
           cfg_.connect_permanence,
+          cfg_.distinct_distal_targets,
       }) {
   if (cfg_.num_input_rows <= 0 || cfg_.num_input_cols <= 0 || cfg_.num_column_rows <= 0 || cfg_.num_column_cols <= 0 ||
       cfg_.pot_width <= 0 || cfg_.pot_height <= 0) {
@@ -131,11 +134,12 @@ HTMLayer::HTMLayer(const HTMLayerConfig& cfg, const std::string& name)
   // Initialize proximal permanence values to zero.
   std::fill(col_syn_perm_.begin(), col_syn_perm_.end(), 0.0f);
 
-  // Initialize distal synapses randomly once.
+  // Start with random distal synapses, or with empty segments if targets are distinct.
   const std::size_t distal_syn_count =
       static_cast<std::size_t>(num_columns_) * static_cast<std::size_t>(cfg_.cells_per_column) *
       static_cast<std::size_t>(cfg_.max_segments_per_cell) * static_cast<std::size_t>(cfg_.max_synapses_per_segment);
   distal_synapses_.resize(distal_syn_count);
+  if (cfg_.distinct_distal_targets) return;
 
   std::uniform_int_distribution<int> col_dis(0, num_columns_ - 1);
   std::uniform_int_distribution<int> cell_dis(0, cfg_.cells_per_column - 1);

@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cassert>
+#include <htm_flow/sequence_pooler/distinct_targets.hpp>
 #include <tuple>
 #include <taskflow/algorithm/for_each.hpp>
 
@@ -248,19 +249,20 @@ int ActiveCellsCalculator::get_best_matching_segment(const std::vector<DistalSyn
                                                      int origin_cell,
                                                      int time_step,
                                                      bool on_cell) const {
-  int best_seg = 0;
+  int best_seg = -1;
   int most_active = -1;
   for (int seg = 0; seg < cfg_.max_segments_per_cell; ++seg) {
     const int cnt = segment_num_synapses_active(distal_synapses, origin_col, origin_cell, seg, time_step, on_cell);
-    if (cnt > most_active) {
+    const auto base = static_cast<std::size_t>(idx_cell_seg(origin_col, origin_cell, seg)) *
+                      cfg_.max_synapses_per_segment;
+    if (cnt > most_active &&
+        exceeds_threshold(cnt, &distal_synapses[base], cfg_.max_synapses_per_segment,
+                          cfg_.min_num_syn_threshold, cfg_.distinct_targets)) {
       most_active = cnt;
       best_seg = seg;
     }
   }
-  if (most_active > cfg_.min_num_syn_threshold) {
-    return best_seg;
-  }
-  return -1;
+  return best_seg;
 }
 
 // Python: findNumSegs
@@ -441,6 +443,15 @@ void ActiveCellsCalculator::new_random_prev_learn_synapses(const std::vector<Dis
     for (int syn = 0; syn < cfg_.max_synapses_per_segment; ++syn) {
       out_new_syn[syn] = DistalSynapse{0, 0, -1.0f};
     }
+    return;
+  }
+
+  if (cfg_.distinct_targets) {
+    const auto base = static_cast<std::size_t>(idx_cell_seg(origin_col, origin_cell, seg)) *
+                      cfg_.max_synapses_per_segment;
+    sample_distinct_targets(prev_learn_cells_list_, keep_connected_syn ? &distal_synapses[base] : nullptr,
+                            out_new_syn, cfg_.max_synapses_per_segment, cfg_.new_syn_permanence,
+                            base + static_cast<std::size_t>(time_step));
     return;
   }
 

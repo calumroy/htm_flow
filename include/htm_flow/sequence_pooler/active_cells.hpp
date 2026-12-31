@@ -55,6 +55,10 @@ public:
 
     // Permanence threshold above which a distal synapse is considered connected.
     float connect_permanence = 0.0f;
+
+    // Connect a segment to each cell at most once. Thresholds then scale with
+    // the number of live synapses (see exceeds_threshold).
+    bool distinct_targets = false;
   };
 
   explicit ActiveCellsCalculator(const Config& cfg);
