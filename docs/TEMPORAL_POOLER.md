@@ -148,6 +148,7 @@ For an update at t, all these conditions must hold.
 The extra update learns from t−3. It cannot set the prediction flag,
 grant active-predict proximal credit or authorise a third consecutive
 win. A fresh prediction can still qualify through the ordinary rule.
+The earlier input can qualify for the separate maintenance rule below.
 See `FirstContinuationLearnsOnlyFromConfirmedTransition` for a cue
 replay and negative controls.
 
@@ -293,6 +294,59 @@ ordinary current-input credit, capped at one. A gap breaks eligibility.
 Multiple cells in a column do not multiply the increase. No transient
 bonus is added to inhibition. The new winners must compete on later
 presentations. See `DisjointInputCreditRequiresPredictedWinAndStrongerPreviousInput`.
+
+### Maintaining an earlier input during a confirmed continuation
+
+When disjoint learning is enabled, the first continuation described
+above can maintain the previous input's connections. The previous win
+must have been a new predicted win in this column. The immediately
+preceding proximal trace must be available. The learning columns at
+t−2 must be disjoint from both t−1 and t.
+
+Within this column's receptive field, the earlier pattern must have
+more active bits than the current one, and more than half of those
+earlier bits must still be connected. Add one `spatial_permanence_inc`
+to each of those connected bits. A bit at or below the connection
+threshold gets no maintenance increase. A fresh prediction and a
+continuation in the same column cannot double this increase.
+
+The continuation itself earns no current-input credit. The normal
+spatial decrement remains in force on other wins. This can preserve a
+distinguishing column before it disconnects. It cannot revive a lost
+connection or distinguish patterns that already share all their
+winning columns. See `ConfirmedContinuationMaintainsOnlyEstablishedInputs`.
+
+### Preventing several columns from learning the same missing bit
+
+A column that has earned maintenance credit keeps a flag during
+continuous learning. This is one bit in the existing column support
+value. A gap in distal or proximal updates clears it. A prediction or
+continuation on its own lasts only one step.
+
+Before applying ordinary backward credit, check whether a column
+already repeats between the two steps. If so, count distinct current
+learning columns that meet all four conditions.
+
+- They have earned maintenance credit before this step.
+- They were predicted correctly on this step.
+- They were absent from the previous learning group.
+- They connect to more than half, but fewer than all, of the previous
+  pattern's active bits in their own receptive fields.
+
+With at least two candidates, previously retained columns that already
+connect to a majority of the previous pattern may strengthen existing
+connections only. The limit applies to backward credit. Ordinary
+current-input learning continues. An unmarked column can still form
+a new connection. Decide this before updates run in parallel so that
+one column's update cannot affect another's eligibility in the same step.
+
+The history bit belongs to the column and carries no word or cell ID.
+A long stream can leave many columns marked. The threshold of two
+is experimental. Check transitions to new patterns after long runs
+to see whether this restriction slows useful learning. See
+`LimitGrowthOnlyWhenSeveralRetainedColumnsPartiallyMatch` for the
+positive case and controls for one candidate, no repeat, no confirming
+prediction and a gap.
 
 ## How to test temporal pooling
 

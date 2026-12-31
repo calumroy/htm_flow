@@ -207,6 +207,111 @@ TEST(TemporalPooler, FirstContinuationLearnsOnlyFromConfirmedTransition) {
   }
 }
 
+TEST(TemporalPooler, ConfirmedContinuationMaintainsOnlyEstablishedInputs) {
+  // The same cell wins twice, with a prediction only for the first win.
+  // A second predicted column confirms the transition. Only the two
+  // connected bits of the earlier pattern can earn maintenance credit.
+  enum Case { Normal, Disabled, Unconfirmed, Burst, Weak, EqualDensity, MissingInput, Overlap };
+  for (Case scenario : {Normal, Disabled, Unconfirmed, Burst, Weak, EqualDensity, MissingInput, Overlap}) {
+    SCOPED_TRACE(scenario);
+    TemporalPoolerCalculator::Config cfg;
+    cfg.num_columns = 5;
+    cfg.cells_per_column = cfg.max_segments_per_cell = cfg.max_synapses_per_segment = 1;
+    cfg.num_pot_synapses = 4;
+    cfg.min_num_syn_threshold = 0;
+    cfg.unique_sequence_targets = cfg.use_repeat_context = true;
+    cfg.learn_disjoint_inputs = scenario != Disabled;
+    cfg.spatial_permanence_inc = 0.12f;
+    cfg.seq_permanence_inc = 0.1f;
+    cfg.new_syn_permanence = 0.3f;
+    cfg.connect_permanence = 0.2f;
+    TemporalPoolerCalculator tp(cfg);
+    std::vector<int> cells(10, -1), predictions(10, -1), bursts(10, -1), segments(5, -1);
+    std::vector<DistalSynapse> distal(5);
+    std::vector<float> perm(20, 0.0f);
+    for (int t = 1; t <= 4; ++t) {
+      std::vector<std::pair<int, int>> group{{t - 1, 0}};
+      if (t == 2 && scenario == Overlap) group.emplace_back(3, 0);
+      if (t == 3) predictions[4] = 2;
+      if (t == 4) {
+        group.emplace_back(2, 0);
+        if (scenario != Unconfirmed) predictions[6] = 3;
+        if (scenario == Burst) bursts[4] = 4;
+      }
+      for (auto cc : group) cells[2 * cc.first + t % 2] = t;
+      tp.update_distal(t, group, cells, predictions, cells, segments, bursts, distal);
+      if (scenario == MissingInput && t == 3) continue;
+      std::vector<int> inputs(20, 0);
+      if (t == 3) inputs[8] = inputs[9] = inputs[10] = 1;
+      if (t == 4) {
+        inputs[11] = 1;
+        if (scenario == EqualDensity) inputs[8] = inputs[9] = 1;
+        perm[8] = 0.5f;
+        perm[9] = scenario == Weak ? 0.3f : 0.5f;
+        perm[10] = 0.3f;
+      }
+      tp.update_proximal(t, inputs, perm, nullptr, nullptr, 0.3f);
+    }
+    EXPECT_FLOAT_EQ(perm[8], scenario == Normal ? 0.62f : 0.5f);
+    EXPECT_FLOAT_EQ(perm[10], 0.3f);
+    EXPECT_FLOAT_EQ(perm[11], 0.0f);
+  }
+}
+
+TEST(TemporalPooler, LimitGrowthOnlyWhenSeveralRetainedColumnsPartiallyMatch) {
+  // First confirm a pair on columns 2 and 3. Later, both are predicted
+  // for a new ending after a near-match. Column 6 already spans the pair.
+  enum Case { Both, Single, NoRepeat, NoConfirmation, Gap };
+  for (Case scenario : {Both, Single, NoRepeat, NoConfirmation, Gap}) {
+    SCOPED_TRACE(scenario);
+    TemporalPoolerCalculator::Config cfg;
+    cfg.num_columns = 8;
+    cfg.cells_per_column = cfg.max_segments_per_cell = cfg.max_synapses_per_segment = 1;
+    cfg.num_pot_synapses = 4;
+    cfg.min_num_syn_threshold = 0;
+    cfg.unique_sequence_targets = cfg.use_repeat_context = cfg.learn_disjoint_inputs = true;
+    cfg.spatial_permanence_inc = 0.12f;
+    cfg.seq_permanence_inc = 0.1f;
+    cfg.new_syn_permanence = 0.3f;
+    cfg.connect_permanence = 0.2f;
+    TemporalPoolerCalculator tp(cfg);
+    std::vector<int> cells(16, -1), predictions(16, -1), bursts(16, -1), segments(8, -1);
+    std::vector<DistalSynapse> distal(8);
+    std::vector<float> perm(32, 0.5f);
+    const auto step = [&](int t, std::vector<std::pair<int, int>> group, bool dense = false) {
+      for (auto cc : group) cells[2 * cc.first + t % 2] = t;
+      tp.update_distal(t, group, cells, predictions, cells, segments, bursts, distal);
+      std::vector<int> inputs(32);
+      for (int c = 0; c < 8; ++c) {
+        if (dense) inputs[4 * c] = inputs[4 * c + 1] = inputs[4 * c + 2] = 1;
+        else inputs[4 * c + 3] = 1;
+      }
+      tp.update_proximal(t, inputs, perm, nullptr, nullptr, 0.3f);
+    };
+    step(1, {{0, 0}});
+    step(2, {{1, 0}});
+    predictions[4] = predictions[6] = 2;
+    step(3, {{2, 0}, {3, 0}}, true);
+    if (scenario != NoConfirmation) predictions[8] = 3;
+    step(4, {{2, 0}, {3, 0}, {4, 0}});
+    const int t = scenario == Gap ? 6 : 5;
+    step(t, {{0, 0}});
+    step(t + 1, {{1, 0}});
+    step(t + 2, {{5, 0}});
+    step(t + 3, {{6, 0}}, true);
+    perm[10] = perm[14] = perm[30] = 0.3f;
+    predictions[4] = predictions[14] = t + 3;
+    if (scenario != Single) predictions[6] = t + 3;
+    std::vector<std::pair<int, int>> winners{{2, 0}, {3, 0}, {7, 0}};
+    if (scenario != NoRepeat) winners.emplace_back(6, 0);
+    const float strong = perm[8];
+    step(t + 4, winners);
+    EXPECT_FLOAT_EQ(perm[8], strong + 0.12f);
+    EXPECT_FLOAT_EQ(perm[10], scenario == Both ? 0.3f : 0.42f);
+    EXPECT_FLOAT_EQ(perm[30], 0.42f);  // A new column can still learn.
+  }
+}
+
 TEST(TemporalPooler, ConsecutiveWinKeepsCueThroughUnrelatedWriteBeforeReplay) {
   // Column 2 wins twice and learns cue 0. Before that cue returns,
   // another predicted win learns cue 3. Slot 2 belongs to sequence memory.

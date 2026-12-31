@@ -101,7 +101,7 @@ public:
   //     a segment claimed by sequence memory.
   //   - With learn_disjoint_inputs, the first continuation of a predicted
   //     cell can learn distally when a new, independently predicted winner
-  //     confirms the transition. This grants no proximal credit.
+  //     confirms the transition. Only the earlier input may earn retention credit.
   //   - If `seq_permanence_inc <= 0` (distal permanence increases disabled),
   //     update learning-entry tracking and support counts only.
   //
@@ -192,6 +192,10 @@ public:
   //
   //   c. With learn_disjoint_inputs, a correctly predicted winner may
   //      learn the previous input after two steps without a recent repeat.
+  //      A confirmed first continuation can also maintain existing connections
+  //      to a denser previous input. It earns no credit for the current input.
+  //      When multiple previously retained columns partially match the
+  //      earlier pattern, backward credit can be limited to connected bits.
   //      This uses the layer's proximal connection threshold.
   //
   // Those optional arguments are needed for case b: they tell this function
@@ -352,9 +356,8 @@ private:
   // GUI diagnostic only. Remove this with last_distal_update_time().
   std::vector<int> last_distal_update_time_;
 
-  // Last distal-update active-predict support, stored as 0 or 1 per column.
-  // This is not a new trace: it is one-step bookkeeping for the same cells that
-  // TP distal learning just reinforced or used to create segments.
+  // Per-column flags. Prediction and continuation expire each step.
+  // Retention history survives consecutive distal and proximal updates.
   std::vector<int> last_active_predict_support_by_column_; // (num_columns)
   int last_active_predict_support_time_{-1};
   std::vector<int> last_new_predicted_win_; // Last non-burst entry per column.
