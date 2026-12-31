@@ -37,8 +37,14 @@ inline void sample_distinct_targets(std::vector<std::pair<int, int>> candidates,
   }
 }
 
-inline bool exceeds_threshold(int active, const DistalSynapse*, int, int threshold, bool) {
-  return active > threshold;
+// Thresholds are set for a full segment. A segment with distinct targets can
+// hold fewer synapses, so it needs the same share of the synapses it has.
+inline bool exceeds_threshold(int active, const DistalSynapse* segment, int count,
+                              int threshold, bool distinct_targets) {
+  if (!distinct_targets) return active > threshold;
+  const auto live = std::count_if(segment, segment + count,
+                                  [](const DistalSynapse& s) { return s.perm > 0.0f; });
+  return active * count > threshold * live;
 }
 
 }  // namespace sequence_pooler
