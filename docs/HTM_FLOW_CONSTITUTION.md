@@ -21,6 +21,15 @@ and predict what comes next.
    stream. Do not add boundary flags, blank steps or resets to mark a sentence
    or any other pattern. Tests may use labels to score predictions, never to
    guide learning.
+9. **Learn from evidence that applies to new streams.** Explain each core
+   rule in terms of activity, prediction errors or available capacity.
+   Keep words, example orders, expected endings and test-specific timing
+   out of the learner. A fixed pattern of repeats can encode a test case
+   even when the code never names an input.
+10. **Check what changes with scale.** Explain how each limit depends on
+    sparsity, the number of winners, segment width or available memory.
+    Justify fixed limits. Check whether the same relative evidence leads
+    to the same decision when the network grows.
 
 ## How to judge a change
 
@@ -28,3 +37,28 @@ Compare the same layer with temporal pooling on and off. Keep the seed,
 inputs and training time fixed. Check winner retention, sequence separation
 and recall. Measure bursts separately, including bursts that continue across
 steps. A column that keeps bursting is not evidence of a correct prediction.
+
+## Evidence for a general improvement
+
+Before changing the core, state the failure, the proposed cause and what
+would disprove it. Trace the first change in winners, learning cells or
+segment support. Check why support was lost before lowering a threshold.
+
+- Compare the old and new rules on identical streams. Change one rule at
+  a time. Keep a separate set of streams out of tuning. A new shuffle of
+  familiar examples tests order sensitivity only.
+- Train fresh networks on new patterns. Vary sequence length, gaps,
+  overlap and branching. Include unrelated sequences and cases where
+  only earlier context distinguishes the next input.
+- Increase the number of patterns and the training duration separately.
+  Test a larger network at fixed winner count and at fixed sparsity.
+  Use several network seeds and training orders. Report time and memory.
+- Report next-step precision and recall together. Count extra predictions
+  outside both the next input and the later pool. Score later forecasts
+  separately. Check that learning new patterns preserves earlier ones.
+  State whether learning continued during scoring.
+
+Record regressions and failed cases. If the benefit depends on a particular
+stream or network size, keep the rule experimental and document that limit.
+Require evidence on independent streams and larger networks before making
+it a default.
