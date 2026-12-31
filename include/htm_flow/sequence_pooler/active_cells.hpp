@@ -119,6 +119,10 @@ public:
   ///-----------------------------------------------------------------------------
   const std::vector<int>& get_learn_cells_time() const;
 
+  /// Last timestep sequence memory chose each segment to learn a context, or -1.
+  /// Shape: (num_columns, cells_per_column, max_segments_per_cell).
+  const std::vector<int>& get_learn_segs_time() const { return learn_segs_time_; }
+
   ///-----------------------------------------------------------------------------
   ///
   /// get_burst_cols_time - Tensor (num_columns, 2) storing the last two timesteps

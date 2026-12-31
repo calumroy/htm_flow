@@ -144,6 +144,12 @@ public:
   //      Shape: (num_columns, cells_per_column, max_segments_per_cell, max_synapses_per_segment).
   //      NOTE: this function MUTATES it (reinforcement / segment overwrite).
   //
+  //   9. learn_segs_time
+  //      Last timestep sequence memory chose each segment to learn, or -1.
+  //      Pooling never changes a segment that sequence memory has used.
+  //      If the vector is empty, pooling may change every segment.
+  //      Shape: (num_columns, cells_per_column, max_segments_per_cell).
+  //
   // State updated:
   //   - new_learn_cells_time_ / learn_entry_log_ (used to derive prev2 learning cells)
   //   - active-predict support by column (used by update_proximal)
@@ -155,7 +161,8 @@ public:
                      const std::vector<int>& active_cells_time,
                      const std::vector<int>& active_segs_time,
                      const std::vector<int>& burst_cols_time,
-                     std::vector<sequence_pooler::DistalSynapse>& distal_synapses);
+                     std::vector<sequence_pooler::DistalSynapse>& distal_synapses,
+                     const std::vector<int>& learn_segs_time = {});
 
   // -----------------------------------------------------------------------------
   // update_proximal
@@ -290,6 +297,7 @@ private:
 
   int get_best_matching_segment_prev2(const std::vector<sequence_pooler::DistalSynapse>& distal_synapses,
                                       const std::unordered_set<int>& prev2_set,
+                                      const std::vector<int>& learn_segs_time,
                                       int origin_col,
                                       int origin_cell) const;
 
@@ -307,7 +315,14 @@ private:
                               const int8_t* seg_active_syn01,
                               std::vector<sequence_pooler::DistalSynapse>& distal_synapses) const;
 
-  int find_least_used_seg(const std::vector<int>& active_segs_time, int origin_col, int origin_cell) const;
+  // Returns -1 if sequence memory uses every segment of the cell.
+  int find_least_used_seg(const std::vector<int>& active_segs_time,
+                          const std::vector<int>& learn_segs_time,
+                          int origin_col, int origin_cell) const;
+
+  static bool used_by_sequence_memory(const std::vector<int>& learn_segs_time, int seg_index) {
+    return !learn_segs_time.empty() && learn_segs_time[static_cast<std::size_t>(seg_index)] >= 0;
+  }
 
   void overwrite_segment_with_prev2(int time_step,
                                     int origin_col,

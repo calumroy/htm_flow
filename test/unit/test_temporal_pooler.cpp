@@ -17,6 +17,41 @@ inline int idx_cell_seg(int num_cells_per_col, int max_segments_per_cell, int co
 
 } // namespace
 
+TEST(TemporalPooler, protects_sequence_segments_even_before_they_fire) {
+  // 1. Reserve slot 0 for sequence memory. Let it match the pooling context.
+  // 2. Repeat with no match, then reserve both slots.
+  // Pass: only slot 1 can change. With both reserved, neither changes.
+  TemporalPoolerCalculator::Config cfg;
+  cfg.num_columns = 2;
+  cfg.cells_per_column = cfg.num_pot_synapses = cfg.max_synapses_per_segment = 1;
+  cfg.max_segments_per_cell = 2;
+  cfg.seq_permanence_inc = 0.1f;
+  cfg.new_syn_permanence = 0.3f;
+  for (bool matches : {true, false}) {
+    TemporalPoolerCalculator tp(cfg);
+    const int target = matches ? 1 : 0;
+    std::vector<DistalSynapse> synapses(4);
+    synapses[0] = {target, 0, 0.5f};
+    std::vector<int> claimed{1, -1, -1, -1};
+    const std::vector<int> unused(4, -1);
+    auto step = [&](int t) {
+      tp.update_distal(t, {{1, 0}}, unused, {t - 1, -1, -1, -1},
+                       {t, -1, t, -1}, unused, unused, synapses, claimed);
+    };
+    step(2);
+    EXPECT_EQ(synapses[0].target_col, target);
+    EXPECT_FLOAT_EQ(synapses[0].perm, 0.5f);
+    EXPECT_EQ(synapses[1].target_col, 1);
+    EXPECT_FLOAT_EQ(synapses[1].perm, 0.3f);
+    claimed[1] = 3;
+    step(3);
+    EXPECT_FLOAT_EQ(synapses[0].perm, 0.5f);
+    EXPECT_FLOAT_EQ(synapses[1].perm, 0.3f);
+    EXPECT_EQ(tp.last_distal_update_time(0, 0, 0), -1);
+    EXPECT_EQ(tp.last_distal_update_time(0, 0, 1), 2);
+  }
+}
+
 TEST(TemporalPooler, distal_reinforces_best_matching_segment) {
   TemporalPoolerCalculator tp(TemporalPoolerCalculator::Config{
       /*num_columns=*/2,

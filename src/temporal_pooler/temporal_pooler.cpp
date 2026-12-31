@@ -348,6 +348,7 @@ int TemporalPoolerCalculator::segment_num_synapses_active_prev2(
 
 int TemporalPoolerCalculator::get_best_matching_segment_prev2(const std::vector<DistalSynapse>& distal_synapses,
                                                              const std::unordered_set<int>& prev2_set,
+                                                             const std::vector<int>& learn_segs_time,
                                                              int origin_col,
                                                              int origin_cell) const {
   // Find the segment with the most positive-permanence synapses ending on prev2 learning cells.
@@ -358,6 +359,7 @@ int TemporalPoolerCalculator::get_best_matching_segment_prev2(const std::vector<
   int best_seg = 0;
   int best_cnt = -1;
   for (int seg = 0; seg < cfg_.max_segments_per_cell; ++seg) {
+    if (used_by_sequence_memory(learn_segs_time, idx_cell_seg(origin_col, origin_cell, seg))) continue;
     const int cnt = segment_num_synapses_active_prev2(distal_synapses, prev2_set, origin_col, origin_cell, seg);
     if (cnt > best_cnt) {
       best_cnt = cnt;
@@ -418,14 +420,16 @@ void TemporalPoolerCalculator::update_distal_synapses(int origin_col,
 }
 
 int TemporalPoolerCalculator::find_least_used_seg(const std::vector<int>& active_segs_time,
+                                                 const std::vector<int>& learn_segs_time,
                                                  int origin_col,
                                                  int origin_cell) const {
   const int base = idx_cell_seg(origin_col, origin_cell, 0);
-  int least_seg = 0;
-  int oldest = active_segs_time[static_cast<std::size_t>(base)];
-  for (int seg = 1; seg < cfg_.max_segments_per_cell; ++seg) {
+  int least_seg = -1;
+  int oldest = 0;
+  for (int seg = 0; seg < cfg_.max_segments_per_cell; ++seg) {
+    if (used_by_sequence_memory(learn_segs_time, base + seg)) continue;
     const int t = active_segs_time[static_cast<std::size_t>(base + seg)];
-    if (t < oldest) {
+    if (least_seg < 0 || t < oldest) {
       oldest = t;
       least_seg = seg;
     }
@@ -477,7 +481,9 @@ void TemporalPoolerCalculator::update_distal(int time_step,
                                             const std::vector<int>& active_cells_time,
                                             const std::vector<int>& active_segs_time,
                                             const std::vector<int>& burst_cols_time,
-                                            std::vector<DistalSynapse>& distal_synapses) {
+                                            std::vector<DistalSynapse>& distal_synapses,
+                                            const std::vector<int>& learn_segs_time) {
+  assert(learn_segs_time.empty() || learn_segs_time.size() == active_segs_time.size());
   assert(static_cast<int>(learn_cells_time.size()) == cfg_.num_columns * cfg_.cells_per_column * 2);
   assert(static_cast<int>(predict_cells_time.size()) == cfg_.num_columns * cfg_.cells_per_column * 2);
   assert(static_cast<int>(active_cells_time.size()) == cfg_.num_columns * cfg_.cells_per_column * 2);
@@ -528,7 +534,7 @@ void TemporalPoolerCalculator::update_distal(int time_step,
 
     // If active predictive now, reinforce/create synapses connected to prev2 learning cells.
     if (active_predict) {
-      const int best_seg = get_best_matching_segment_prev2(distal_synapses, prev2_set, col, cell);
+      const int best_seg = get_best_matching_segment_prev2(distal_synapses, prev2_set, learn_segs_time, col, cell);
       if (best_seg >= 0) {
         // Reinforce the best-matching segment:
         // - Increment permanence for synapses whose targets are in the prev2 learning-cell
@@ -574,7 +580,8 @@ void TemporalPoolerCalculator::update_distal(int time_step,
             static_cast<std::size_t>(idx_cell_seg(col, cell, best_seg))] =
             time_step;
       } else {
-        const int seg = find_least_used_seg(active_segs_time, col, cell);
+        const int seg = find_least_used_seg(active_segs_time, learn_segs_time, col, cell);
+        if (seg < 0) return;
         overwrite_segment_with_prev2(time_step, col, cell, seg, prev2_cells, distal_synapses);
         if (!prev2_cells.empty()) {
           // GUI diagnostic only. This value does not affect learning.
