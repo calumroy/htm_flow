@@ -296,13 +296,7 @@ private:
                           int origin_col,
                           int origin_cell) const;
 
-  /// Choose a related context for a separate segment during a burst.
-  /// Return -1 if no cell has both a related segment and spare capacity.
-  int find_related_cell(const std::vector<DistalSynapse>& distal_synapses,
-                        const std::vector<int>& active_segs_time,
-                        int origin_col, int time_step, bool allow_partial) const;
-
-  /// Prefer a matching segment, then an unused cell, then a related cell.
+  /// Prefer a matching segment, then an unused cell.
   /// Otherwise use the cell with the fewest / least-recently-used segments.
   ///
   /// @return (cell, seg, bestCellFound) where bestCellFound is false when

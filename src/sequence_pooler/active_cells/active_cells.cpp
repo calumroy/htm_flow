@@ -4,6 +4,7 @@
 #include <cassert>
 #include <htm_flow/sequence_pooler/distinct_targets.hpp>
 #include <tuple>
+#include <cmath>
 #include <taskflow/algorithm/for_each.hpp>
 
 namespace sequence_pooler {
@@ -305,46 +306,6 @@ int ActiveCellsCalculator::find_least_used_seg(const std::vector<DistalSynapse>&
   return least_seg;
 }
 
-int ActiveCellsCalculator::find_related_cell(const std::vector<DistalSynapse>& distal_synapses,
-                                             const std::vector<int>& active_segs_time,
-                                             int origin_col, int time_step, bool allow_partial) const {
-  int best = -1;
-  int most_matches = -1;
-  int fewest_used = cfg_.max_segments_per_cell;
-  for (int cell = 0; cell < cfg_.cells_per_column; ++cell) {
-    const int used = find_num_segs(origin_col, cell);
-    if (used == cfg_.max_segments_per_cell) continue;
-    for (int seg = 0; seg < cfg_.max_segments_per_cell; ++seg) {
-      const int index = idx_cell_seg(origin_col, cell, seg);
-      if (learn_segs_time_[index] < 0) continue;
-
-      // Count exact cell matches even if some predecessor columns changed.
-      // Use the full segment width so a nearly dead segment cannot qualify
-      // on the strength of one remaining synapse.
-      const auto base = static_cast<std::size_t>(index) * cfg_.max_synapses_per_segment;
-      int matches = 0;
-      bool all_columns = true;
-      bool live = false;
-      for (int syn = 0; syn < cfg_.max_synapses_per_segment; ++syn) {
-        const auto& target = distal_synapses[base + syn];
-        if (target.perm <= 0) continue;
-        live = true;
-        all_columns &= check_col_prev_active(target.target_col);
-        matches += in_context(target.target_col, target.target_cell, time_step - 1);
-      }
-      const bool majority = allow_partial && active_segs_time[index] >= 0 &&
-                            2 * matches > cfg_.max_synapses_per_segment;
-      if (!live || (!all_columns && !majority)) continue;
-      if (matches > most_matches || (matches == most_matches && used < fewest_used)) {
-        best = cell;
-        most_matches = matches;
-        fewest_used = used;
-      }
-    }
-  }
-  return best;
-}
-
 std::tuple<int, int, bool> ActiveCellsCalculator::get_best_matching_cell(const std::vector<DistalSynapse>& distal_synapses,
                                                                          const std::vector<int>& active_segs_time,
                                                                          int origin_col,
@@ -398,23 +359,37 @@ std::tuple<int, int, bool> ActiveCellsCalculator::get_best_matching_cell(const s
   if (best_cell_found) {
     return {best_cell, best_seg, true};
   }
-  if (fewest_segs > 0 && fewest_segs < cfg_.max_segments_per_cell) {
-    // While every cell has room, keep distinct histories separate.
-    // Once one cell fills up, losing a few predecessor columns can
-    // otherwise move a familiar context onto a different cell.
-    bool allow_partial = false;
-    if (cfg_.unique_sequence_targets) {
-      for (int cell = 0; cell < cfg_.cells_per_column && !allow_partial; ++cell) {
-        const int base = idx_cell_seg(origin_col, cell, 0);
-        int seg = 0;
-        while (seg < cfg_.max_segments_per_cell && !slot_empty(distal_synapses, base + seg)) ++seg;
-        allow_partial = seg == cfg_.max_segments_per_cell;
+
+  // A burst can still contain evidence for an existing context. Compare
+  // exact cell matches with chance overlap under uniform random sampling.
+  // Only allocate a new segment. Never count a partial match as a prediction.
+  if (cfg_.unique_sequence_targets && cfg_.use_learning_context && fewest_segs > 0 &&
+      !prev_learn_cells_list_.empty()) {
+    const double density = double(prev_learn_cells_list_.size()) /
+                           (cfg_.num_columns * cfg_.cells_per_column);
+    const double trials = cfg_.cells_per_column * cfg_.max_segments_per_cell;
+    const double expected = density * cfg_.max_synapses_per_segment;
+    int best = 0;
+    int winner = -1;
+    for (int cell = 0; cell < cfg_.cells_per_column; ++cell) {
+      for (int seg = 0; seg < cfg_.max_segments_per_cell; ++seg) {
+        const int index = idx_cell_seg(origin_col, cell, seg);
+        if (learn_segs_time_[index] < 0) continue;
+        const int hits = segment_num_synapses_active(distal_synapses, origin_col, cell, seg, time_step, true);
+        if (hits > best) {
+          winner = cell;
+          best = hits;
+        } else if (hits == best && winner != cell) {
+          winner = -1;
+        }
       }
     }
-    const int related = find_related_cell(distal_synapses, active_segs_time, origin_col, time_step, allow_partial);
-    if (related >= 0) {
-      cell_least_used_seg = related;
-      seg_least_used = find_least_used_seg(distal_synapses, origin_col, related);
+    // Compare the Chernoff bound with 1 / trials in log space.
+    // A full cell still supplies evidence. Recycle a slot by the usual rule.
+    if (winner >= 0 && best > expected &&
+        best - expected + best * std::log(expected / best) < -std::log(trials)) {
+      cell_least_used_seg = winner;
+      seg_least_used = find_least_used_seg(distal_synapses, origin_col, winner);
     }
   }
 

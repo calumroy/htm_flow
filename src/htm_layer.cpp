@@ -115,8 +115,6 @@ HTMLayer::HTMLayer(const HTMLayerConfig& cfg, const std::string& name)
           cfg_.new_syn_permanence,
           cfg_.connect_permanence,
           cfg_.unique_sequence_targets,
-          cfg_.temp_use_repeat_context,
-          cfg_.temp_learn_disjoint_inputs,
       }) {
   if (cfg_.num_input_rows <= 0 || cfg_.num_input_cols <= 0 || cfg_.num_column_rows <= 0 || cfg_.num_column_cols <= 0 ||
       cfg_.pot_width <= 0 || cfg_.pot_height <= 0) {

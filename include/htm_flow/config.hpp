@@ -112,8 +112,6 @@ struct HTMLayerConfig {
   std::optional<std::uint32_t> random_seed;  ///< Optional deterministic layer seed
   bool use_learning_context = false;  ///< Use learning cells for distal prediction and matching.
   bool unique_sequence_targets = false;  ///< Sample sequence synapses without replacement.
-  bool temp_use_repeat_context = false;  ///< Select coactive learning cells from before a repeated win.
-  bool temp_learn_disjoint_inputs = false;  ///< Learn the previous input when recent groups have no shared winners.
 };
 
 /// Configuration for an HTM region (a stack of layers).

@@ -63,47 +63,11 @@ TEST_F(ContextAllocation, RecentSequenceUseOutranksOldPoolingActivity) {
   EXPECT_EQ(calc.get_learn_segs_time()[0], 2);
 }
 
-TEST(ContextDrift, OnlyUseAFiredMajorityWhenACellHasNoEmptySlot) {
-  // Both cells have one sequence claim. Cell 1 has a partial match,
-  // one short of a segment match. Cell 0 wins the ordinary usage tie.
-  enum Case { Space, NeverFired, Minority, Majority };
-  for (Case scenario : {Space, NeverFired, Minority, Majority}) {
-    SCOPED_TRACE(scenario);
-    ActiveCellsCalculator calc{{6, 2, 2, 3, 2, 0.3f, 0.2f, true, true}};
-    std::vector<DistalSynapse> synapses(72);
-    const std::vector<int> none(24, -1);
-    calc.calculate_active_cells(1, {4}, none, none, synapses);
-    calc.calculate_active_cells(2, {0}, none, none, synapses);
-    calc.calculate_active_cells(3, {5}, none, none, synapses);
-    calc.calculate_active_cells(4, {0}, none, none, synapses);
-    if (scenario != Space) synapses[3] = {5, 0, 0.3f};  // Pool occupies cell 0's remaining slot.
-    synapses[6] = {1, 0, 0.4f};
-    synapses[7] = {2, 0, 0.4f};
-    synapses[8] = {3, 0, 0.4f};
-    auto fired = none;
-    if (scenario != NeverFired) fired[2] = 5;
-    std::vector<int> context{1};
-    if (scenario != Minority) context.push_back(2);
-    calc.calculate_active_cells(6, context, none, fired, synapses);
-    calc.calculate_active_cells(7, {0}, none, fired, synapses);
-    const int expected_cell = scenario == Majority ? 1 : 0;
-    EXPECT_EQ(calc.get_seg_ind_update_active()[expected_cell], 1);
-    EXPECT_EQ(calc.get_learn_segs_time()[2], 4);
-    EXPECT_EQ(calc.get_current_active_cells_list().size(), 2u);
-  }
-}
-
-TEST_F(ContextAllocation, ReusesRelatedCellWithoutReplacingItsSegment) {
-  // 1. Give each cell a different predecessor.
-  // 2. Repeat the second predecessor with different learning cells.
-  // Pass: cell 1 uses its free segment. Once full, it cannot take another.
+TEST_F(ContextAllocation, SameColumnsWithDifferentCellsDoNotEstablishContext) {
   present({1}, 0, 0);
-  synapses[0] = {1, 0, 0.3f};
   present({2, 3}, 1, 0);
   synapses[4] = {2, 0, 0.3f};
   synapses[5] = {3, 0, 0.3f};
-  present({2, 3}, 1, 1);
-  present({2, 3}, 1, 0);  // Both exact targets match again.
   present({2, 3}, 0, 1);
 }
 
@@ -135,3 +99,24 @@ TEST_F(ContextAllocation, EmptySegmentDoesNotQualify) {
 }
 
 }  // namespace
+
+TEST(ContextAllocationPressure, FullCellCanStillIdentifyAContext) {
+  // Give both cells a sequence claim. The next burst has a partial
+  // match on cell 1 only. Both slots are occupied, so reuse needs eviction.
+  for (int columns : {64, 256}) {
+    sequence_pooler::ActiveCellsCalculator calc({columns,2,1,4,3,0.3f,0.2f,true,true});
+    std::vector<sequence_pooler::DistalSynapse> synapses(columns * 8);
+    std::vector<int> none(columns * 4, -1);
+    std::vector<int> inactive(columns * 2, -1);
+    calc.calculate_active_cells(1, {5}, none, inactive, synapses);
+    calc.calculate_active_cells(2, {0}, none, inactive, synapses);
+    calc.calculate_active_cells(3, {6}, none, inactive, synapses);
+    calc.calculate_active_cells(4, {0}, none, inactive, synapses);
+    for (int j = 0; j < 4; ++j) synapses[4+j] = {j+1, 0, 0.3f};
+    calc.calculate_active_cells(5, {1,2,3}, none, inactive, synapses);
+    calc.calculate_active_cells(6, {0}, none, inactive, synapses);
+    EXPECT_EQ(calc.get_current_active_cells_list().size(), 2u);
+    EXPECT_EQ(calc.get_seg_ind_update_active()[1], 0);
+    EXPECT_EQ(calc.get_learn_segs_time()[1], 6);
+  }
+}

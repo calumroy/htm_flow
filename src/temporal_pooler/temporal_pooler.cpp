@@ -15,12 +15,6 @@ using sequence_pooler::DistalSynapse;
 using sequence_pooler::idx_distal_synapse;
 
 TemporalPoolerCalculator::TemporalPoolerCalculator(const Config& cfg) : cfg_(cfg) {
-  if (cfg_.use_repeat_context && !cfg_.unique_sequence_targets) {
-    throw std::invalid_argument("use_repeat_context requires unique_sequence_targets");
-  }
-  if (cfg_.learn_disjoint_inputs && !cfg_.use_repeat_context) {
-    throw std::invalid_argument("learn_disjoint_inputs requires use_repeat_context");
-  }
   assert(cfg_.num_columns > 0);
   assert(cfg_.cells_per_column > 0);
   assert(cfg_.max_segments_per_cell > 0);
@@ -30,8 +24,8 @@ TemporalPoolerCalculator::TemporalPoolerCalculator(const Config& cfg) : cfg_(cfg
   const int num_cells = cfg_.num_columns * cfg_.cells_per_column;
   last_distal_update_time_.assign(
       num_cells * cfg_.max_segments_per_cell, -1);
-  last_active_predict_support_by_column_.assign(cfg_.num_columns, 0);
   last_new_predicted_win_.assign(cfg_.num_columns, -1);
+  last_active_predict_support_by_column_.assign(cfg_.num_columns, 0);
 
   new_learn_cells_time_.assign(num_cells * 2, -1);
 }
@@ -47,109 +41,16 @@ int TemporalPoolerCalculator::last_distal_update_time(
       static_cast<std::size_t>(idx_cell_seg(col, cell, segment))];
 }
 
-namespace {
-
-// A continuation confirms an earlier prediction without predicting the
-// current input. Keep these two sources of evidence separate.
-enum Support { Predicted = 1, Continued = 2, Retained = 4 };
-
-struct InputEvidence {
-  int previous = 0;
-  int connected = 0;
-  int current = 0;
-
-  bool established() const { return 2 * connected > previous; }
-};
-
-using Group = std::vector<std::pair<int, int>>;
-
-bool contains_column(const Group& group, int col) {
-  return std::any_of(group.begin(), group.end(),
-                     [col](const auto& cc) { return cc.first == col; });
-}
-
-bool share_column(const Group& a, const Group& b) {
-  for (const auto& cc : a) {
-    if (contains_column(b, cc.first)) return true;
-  }
-  return false;
-}
-
-}  // namespace
-
-bool TemporalPoolerCalculator::learn_previous_input(
-    int time, const std::vector<int>& inputs, const std::vector<float>& permanence,
-    float threshold) const {
-  const auto& groups = recent_learning_;
-  if (previous_input_time_ != time - 1 || previous_inputs_.empty() ||
-      groups[4].empty() || groups[3].empty() || groups[2].empty() ||
-      groups[1].empty() || groups[0].empty()) return false;
-
-  // The group at t-2 must be disjoint from its two neighbours on each side.
-  for (int age : {0, 1, 3, 4}) {
-    if (share_column(groups[2], groups[age])) return false;
-  }
-
-  // Compare both inputs on the previous winners' receptive fields.
-  std::size_t connected = 0, previous = 0, potential = 0;
-  int returns = 0, carried = 0;
-  std::unordered_set<int> counted;
-  for (const auto& cc : groups[1]) {
-    if (!counted.insert(cc.first).second) continue;
-    // Sparse overlap with t-3 need not prevent a pool from forming.
-    // Stop this exception once more than two column pairs repeat.
-    returns += contains_column(groups[3], cc.first);
-    carried += contains_column(groups[0], cc.first);
-    if (returns && returns + carried > 2) return false;
-    const std::size_t base = static_cast<std::size_t>(cc.first) * cfg_.num_pot_synapses;
-    for (int syn = 0; syn < cfg_.num_pot_synapses; ++syn) {
-      const auto idx = base + syn;
-      previous += previous_inputs_[idx] == 1;
-      connected += previous_inputs_[idx] && permanence[idx] > threshold;
-      potential += inputs[idx] == 1;
-    }
-  }
-  if (connected > potential) return true;
-
-  // Bootstrap a first shared winner only when the previous pattern is
-  // denser and mostly connected. Once columns repeat, use the stricter
-  // comparison above to avoid merging already established pools.
-  if (returns || carried || previous <= potential || 2 * connected <= previous) return false;
-
-  // All current learning columns must have been correctly predicted.
-  // A majority must already connect to every active bit in their field.
-  counted.clear();
-  std::size_t complete = 0;
-  for (const auto& cc : groups[0]) {
-    const int col = cc.first;
-    if (!counted.insert(col).second) continue;
-    if (!(last_active_predict_support_by_column_[col] & Predicted)) return false;
-    const auto base = static_cast<std::size_t>(col) * cfg_.num_pot_synapses;
-    int active = 0, matches = 0;
-    for (int syn = 0; syn < cfg_.num_pot_synapses; ++syn) {
-      const auto idx = base + syn;
-      if (inputs[idx] != 1) continue;
-      ++active;
-      matches += permanence[idx] > threshold;
-    }
-    complete += active > 0 && matches == active;
-  }
-  return 2 * complete > counted.size();
-}
 
 // Increase proximal permanence for columns supported by distal temporal pooling.
 //
-// Sources of evidence:
+// There are two additive sources:
 // - Current active-predict support from update_distal(support_time). This
 //   reinforces columns that were predicted and became active.
-// - If col_active01 and predict_cells_time are provided, a
+// - If col_active01, predict_cells_time, and active_segs_time are provided, a
 //   column that is not active now is reinforced when it was segment-backed
 //   predictive at support_time - 1. This teaches the column the current input
 //   so it can win for it later without bursting.
-//
-// - A predicted winner can also learn the last input after disjoint
-//   groups. A confirmed continuation can maintain connections to the
-//   previous input. Neither operation changes inhibition directly.
 //
 // Those optional arguments are required for the second source because they identify
 // which columns are active now and which predictions had active segment evidence.
@@ -159,6 +60,7 @@ TemporalPoolerCalculator::ProximalUpdateStats TemporalPoolerCalculator::update_p
     std::vector<float>& col_syn_perm,
     const std::vector<uint8_t>* col_active01,
     const std::vector<int>* predict_cells_time, float connected_perm) {
+  const float threshold = connected_perm < 0 ? cfg_.connect_permanence : connected_perm;
   ProximalUpdateStats stats;
   if (support_time != last_active_predict_support_time_ ||
       cfg_.spatial_permanence_inc <= 0.0f) {
@@ -182,42 +84,6 @@ TemporalPoolerCalculator::ProximalUpdateStats TemporalPoolerCalculator::update_p
   // predicted can eventually win spatial overlap instead of only predicting.
   const int n = std::min(cfg_.num_columns,
                          static_cast<int>(last_active_predict_support_by_column_.size()));
-  const float threshold = connected_perm < 0 ? cfg_.connect_permanence : connected_perm;
-  const bool extend = cfg_.learn_disjoint_inputs &&
-                      learn_previous_input(support_time, col_pot_inputs01, col_syn_perm, threshold);
-  const auto& groups = recent_learning_;
-  const bool can_retain = cfg_.learn_disjoint_inputs && !previous_inputs_.empty() &&
-      previous_input_time_ == support_time - 1 && !groups[2].empty() &&
-      !share_column(groups[2], groups[1]) && !share_column(groups[2], groups[0]);
-  const auto evidence = [&](int col) {
-    InputEvidence bits;
-    const auto base = static_cast<std::size_t>(col) * cfg_.num_pot_synapses;
-    for (int syn = 0; syn < cfg_.num_pot_synapses; ++syn) {
-      const auto idx = base + syn;
-      bits.previous += previous_inputs_[idx] == 1;
-      bits.current += col_pot_inputs01[idx] == 1;
-      bits.connected += previous_inputs_[idx] && col_syn_perm[idx] > threshold;
-    }
-    return bits;
-  };
-
-  // Once a pair shares a winner, avoid recruiting several established
-  // columns together through a partial match. Count columns, not cells.
-  // Decide before changing any permanence in the parallel update.
-  int candidates = 0;
-  if (extend && share_column(groups[0], groups[1])) {
-    std::unordered_set<int> checked;
-    for (const auto& cc : groups[0]) {
-      const int col = cc.first;
-      const int flags = last_active_predict_support_by_column_[col];
-      if (!(flags & Predicted) || !(flags & Retained) ||
-          contains_column(groups[1], col) || !checked.insert(col).second) continue;
-      const auto bits = evidence(col);
-      if (bits.established() && bits.connected < bits.previous) ++candidates;
-      if (candidates == 2) break;
-    }
-  }
-
   std::vector<ProximalUpdateStats> per_column_stats(static_cast<std::size_t>(n));
   tf::Taskflow taskflow;
   taskflow.for_each_index(0, n, 1, [&](int col) {
@@ -237,52 +103,35 @@ TemporalPoolerCalculator::ProximalUpdateStats TemporalPoolerCalculator::update_p
     // correctly predicted and became active, apply one column-level increase.
     // Do not make the increase depend on the number of matching cells.
     const float active_predict_strength =
-        (support & Predicted) ? cfg_.active_predict_proximal_scale : 0.0f;
-    // A new predicted win confirms the context. A carried winner or a
-    // prediction alone can still extend a pool, but learns more slowly.
-    const bool new_win = last_new_predicted_win_[col] == support_time - 1;
+        support > 0 ? cfg_.active_predict_proximal_scale : 0.0f;
     const float prev_predict_strength =
-        prev_predict_lost ? cfg_.prev_predict_proximal_scale * (new_win ? 1.0f : 0.5f) : 0.0f;
+        prev_predict_lost ? cfg_.prev_predict_proximal_scale *
+            (last_new_predicted_win_[col] == support_time - 1 ? 1.0f : 0.5f) : 0.0f;
     const float total_strength =
         active_predict_strength + prev_predict_strength;
-    const bool backward = extend && (support & Predicted);
-    const bool continuation = can_retain && new_win && (support & Continued);
-    if (!backward && !continuation && total_strength <= 0.0f) return;
+    if (total_strength <= 0.0f) {
+      return;
+    }
     const float inc = cfg_.spatial_permanence_inc * total_strength;
     const std::size_t base =
         static_cast<std::size_t>(col) * static_cast<std::size_t>(cfg_.num_pot_synapses);
-    // A confirmed continuation can maintain an earlier input but never
-    // create a connection. Apply the same limit to previously retained
-    // columns when several partial matches are competing for a pair.
-    bool grow = backward;
-    bool maintain = false;
-    const bool limit_growth = backward && candidates >= 2 && (support & Retained);
-    if (continuation || limit_growth) {
-      const auto bits = evidence(col);
-      if (continuation && bits.established() && bits.previous > bits.current) {
-        maintain = true;
-        last_active_predict_support_by_column_[col] |= Retained;
-      }
-      if (limit_growth && bits.established()) {
-        grow = false;
-        maintain = true;
-      }
-      if (!grow && !maintain && total_strength <= 0.0f) return;
-    }
     auto& local = per_column_stats[static_cast<std::size_t>(col)];
     local.reinforced_columns = 1;
 
-    // Count a shared input only once, even if it earned both increments.
+    // Only strengthen inputs that are active now; no temporary overlap bonus or
+    // global correction is introduced.
     for (int syn = 0; syn < cfg_.num_pot_synapses; ++syn) {
       const std::size_t idx = base + static_cast<std::size_t>(syn);
-      const bool previous = (grow || (maintain && col_syn_perm[idx] > threshold)) &&
-                            previous_inputs_[idx];
-      const float delta = (previous ? cfg_.spatial_permanence_inc : 0.0f) +
-                          (col_pot_inputs01[idx] == 1 ? inc : 0.0f);
-      if (delta <= 0.0f) continue;
+      if (col_pot_inputs01[idx] != 1) {
+        continue;
+      }
       ++local.reinforced_inputs;
-      const float after = std::min(1.0f, col_syn_perm[idx] + delta);
-      if (col_syn_perm[idx] <= threshold && after > threshold) ++local.newly_connected;
+      const bool was_connected = col_syn_perm[idx] > threshold;
+      const float p = col_syn_perm[idx] + inc;
+      const float after = (p > 1.0f) ? 1.0f : p;
+      if (!was_connected && after > threshold) {
+        ++local.newly_connected;
+      }
       local.permanence_delta += after - col_syn_perm[idx];
       col_syn_perm[idx] = after;
     }
@@ -290,10 +139,6 @@ TemporalPoolerCalculator::ProximalUpdateStats TemporalPoolerCalculator::update_p
 
   executor_.run(taskflow).wait();
 
-  if (cfg_.learn_disjoint_inputs) {
-    previous_inputs_.assign(col_pot_inputs01.begin(), col_pot_inputs01.end());
-    previous_input_time_ = support_time;
-  }
   for (const auto& local : per_column_stats) {
     stats.reinforced_columns += local.reinforced_columns;
     stats.reinforced_inputs += local.reinforced_inputs;
@@ -510,7 +355,7 @@ std::pair<int, bool> TemporalPoolerCalculator::select_pooling_segment(
     const std::unordered_set<int>& prev2_set,
     const std::vector<int>& active_segs_time,
     const std::vector<int>& learn_segs_time,
-    int origin_col, int origin_cell, bool consecutive) const {
+    int origin_col, int origin_cell) const {
   const int base = idx_cell_seg(origin_col, origin_cell, 0);
   int oldest = -1;
   int last_empty = -1;
@@ -523,10 +368,7 @@ std::pair<int, bool> TemporalPoolerCalculator::select_pooling_segment(
     if (oldest < 0 || active_segs_time[base + seg] < active_segs_time[base + oldest]) {
       oldest = seg;
     }
-    // Ordinary writes break never-fired ties at the first slot. Put
-    // consecutive wins at the other end so their cue can survive an
-    // unrelated write before it has had a chance to fire.
-    if (cfg_.learn_disjoint_inputs && consecutive && active_segs_time[base + seg] < 0) {
+    if (cfg_.unique_sequence_targets && last_empty < 0 && active_segs_time[base + seg] < 0) {
       const auto first = distal_synapses.begin() +
           static_cast<std::size_t>(base + seg) * cfg_.max_synapses_per_segment;
       if (std::none_of(first, first + cfg_.max_synapses_per_segment,
@@ -649,11 +491,9 @@ void TemporalPoolerCalculator::update_distal(int time_step,
   assert(distal_synapses.size() == distal_size);
 
   if (cfg_.seq_permanence_inc <= 0.0f) {
-    if (cfg_.use_repeat_context) {
-      for (auto& group : recent_learning_) group.clear();
-    }
+    previous_confirmed_.clear();
     // Still update the learning-entry log to keep internal state consistent.
-    update_new_learn_cells_time(time_step, new_learn_cells_list, learn_cells_time);
+    if (!cfg_.unique_sequence_targets) update_new_learn_cells_time(time_step, new_learn_cells_list, learn_cells_time);
     std::fill(last_active_predict_support_by_column_.begin(),
               last_active_predict_support_by_column_.end(),
               0);
@@ -662,73 +502,27 @@ void TemporalPoolerCalculator::update_distal(int time_step,
   }
 
   // Step A: update learning-entry tracking and build the prev2 set/list.
-  update_new_learn_cells_time(time_step, new_learn_cells_list, learn_cells_time);
+  if (!cfg_.unique_sequence_targets) update_new_learn_cells_time(time_step, new_learn_cells_list, learn_cells_time);
 
-  // Sequence memory learns from t-1. For a repeat, go two steps before
-  // the earlier win, so a single group can support the whole segment.
-  // When a winner carries over from t-1, new winners can learn the same
-  // transition from t-2. Otherwise keep the usual entry-based context.
-  std::vector<int> repeat_gap;
-  bool carried = false;
-  if (cfg_.use_repeat_context) {
-    if (last_active_predict_support_time_ != time_step - 1) {
-      for (auto& group : recent_learning_) group.clear();
+  std::vector<std::pair<int, int>> prev2_cells;
+  std::vector<std::pair<int, int>> confirmed;
+  if (cfg_.unique_sequence_targets) {
+    if (last_active_predict_support_time_ == time_step - 1) prev2_cells.swap(previous_confirmed_);
+    // Pool only cells whose predictions the current input confirmed.
+    // Never fill a sparse group with unrelated entries from older steps.
+    for (const auto& cc : new_learn_cells_list) {
+      if (check_cell_active_predict(active_cells_time, predict_cells_time, burst_cols_time,
+                                    cc.first, cc.second, time_step)) confirmed.push_back(cc);
     }
-    std::rotate(recent_learning_.rbegin(), recent_learning_.rbegin() + 1, recent_learning_.rend());
-    recent_learning_[0] = new_learn_cells_list;
-    repeat_gap.assign(cfg_.num_columns, 0);
-    // If the same majority of columns learned at t-3 and t-2, a column
-    // returning from either group can use the start of that run. Count
-    // distinct columns, since several learning cells can share a column.
-    std::unordered_set<int> older, newer;
-    for (const auto& cc : recent_learning_[3]) older.insert(cc.first);
-    for (const auto& cc : recent_learning_[2]) newer.insert(cc.first);
-    const auto shared = std::count_if(newer.begin(), newer.end(),
-                                     [&](int col) { return older.count(col) != 0; });
-    const bool joined = !recent_learning_[5].empty() &&
-                        static_cast<std::size_t>(shared) > std::max(older.size(), newer.size()) / 2;
-    // A separate repeat can also span an intervening input. For A B A C B,
-    // the second A confirms a return. If no nearer group explains the
-    // current winners, the returning B can use the context before A.
-    const auto& g = recent_learning_;
-    const bool interleaved = !g[5].empty() && !g[1].empty() && shared == 0 &&
-        share_column(g[0], g[3]) && share_column(g[2], g[4]) &&
-        !share_column(g[0], g[1]) && !share_column(g[0], g[2]) &&
-        !share_column(g[1], g[2]) && !share_column(g[1], g[3]) &&
-        !share_column(g[3], g[4]);
-    if (joined || interleaved) {
-      for (int col : older) repeat_gap[col] = 3;
-    }
-    for (int col : newer) repeat_gap[col] = joined ? 3 : 2;
-    // An uninterrupted win takes precedence over a return after a gap.
-    for (const auto& cc : recent_learning_[1]) repeat_gap[cc.first] = 1;
-    carried = std::any_of(new_learn_cells_list.begin(), new_learn_cells_list.end(),
-                          [&](const auto& cc) { return repeat_gap[cc.first] == 1; });
+  } else {
+    prev2_cells = get_prev2_new_learn_cells(time_step, active_cells_time, cfg_.max_synapses_per_segment);
   }
 
-  LearningGroup entries;
-  if (!carried) {
-    entries = get_prev2_new_learn_cells(time_step, active_cells_time, cfg_.max_synapses_per_segment);
+  std::unordered_set<int> prev2_set;
+  prev2_set.reserve(prev2_cells.size() * 2u);
+  for (const auto& cc : prev2_cells) {
+    prev2_set.insert(idx_cell_flat(cc.first, cc.second));
   }
-  const auto& fallback = carried ? recent_learning_[2] : entries;
-  std::array<std::unordered_set<int>, 4> contexts;
-  for (int gap = 0; gap <= (cfg_.use_repeat_context ? 3 : 0); ++gap) {
-    const auto& group = gap ? recent_learning_[gap + 2] : fallback;
-    auto& keys = contexts[gap];
-    keys.reserve(group.size() * 2u);
-    for (const auto& cc : group) keys.insert(idx_cell_flat(cc.first, cc.second));
-  }
-
-  // A carried winner may have no prediction for the second input.
-  // Require another correctly predicted winner to confirm the transition.
-  const bool confirmed_transition = cfg_.learn_disjoint_inputs && carried &&
-      !recent_learning_[2].empty() &&
-      contexts[1].size() > static_cast<std::size_t>(cfg_.min_num_syn_threshold) &&
-      std::any_of(new_learn_cells_list.begin(), new_learn_cells_list.end(), [&](const auto& cc) {
-        return repeat_gap[cc.first] != 1 && check_cell_active_predict(
-            active_cells_time, predict_cells_time, burst_cols_time, cc.first, cc.second, time_step);
-      });
-
   // Step B: per-cell updates (parallel and race-free).
   const int num_cells = cfg_.num_columns * cfg_.cells_per_column;
   std::vector<uint8_t> cell_support(static_cast<std::size_t>(num_cells), 0);
@@ -741,31 +535,17 @@ void TemporalPoolerCalculator::update_distal(int time_step,
     const bool active_predict = check_cell_active_predict(
         active_cells_time, predict_cells_time, burst_cols_time, col, cell, time_step);
     if (active_predict) {
-      cell_support[static_cast<std::size_t>(flat)] = Predicted;
+      cell_support[static_cast<std::size_t>(flat)] = 1;
     }
-
-    // Only the first continuation of the same predicted cell can learn
-    // from the earlier group. It can maintain the earlier input but
-    // grants neither a new prediction nor credit for the current input.
-    const bool first_continuation = !active_predict && confirmed_transition &&
-        repeat_gap[col] == 1 &&
-        check_cell_time(active_cells_time, col, cell, time_step) &&
-        check_cell_time(active_cells_time, col, cell, time_step - 1) &&
-        !contains_column(recent_learning_[2], col) &&
-        check_cell_time(learn_cells_time, col, cell, time_step) &&
-        check_cell_time(learn_cells_time, col, cell, time_step - 1) &&
-        !check_column_time(burst_cols_time, col, time_step) &&
-        !check_column_time(burst_cols_time, col, time_step - 1) &&
-        check_cell_predict(predict_cells_time, col, cell, time_step - 2);
-    if (first_continuation) cell_support[flat] = Continued;
-    if (active_predict || first_continuation) {
-      const int gap = cfg_.use_repeat_context ? repeat_gap[col] : 0;
-      const auto& prev2_cells = gap ? recent_learning_[gap + 2] : fallback;
-      const auto& prev2_set = contexts[gap];
+    // Learn persistence only after observing the same learning cell on
+    // both sides of a transition. One prediction alone cannot establish it.
+    const bool persisted = prev2_set.count(flat) && check_cell_time(learn_cells_time, col, cell, time_step)
+        && !check_column_time(burst_cols_time, col, time_step);
+    if (cfg_.unique_sequence_targets ? persisted : active_predict) {
       const auto [best_seg, matched] = select_pooling_segment(
-          distal_synapses, prev2_set, active_segs_time, learn_segs_time, col, cell, gap == 1);
+          distal_synapses, prev2_set, active_segs_time, learn_segs_time, col, cell);
       if (best_seg < 0) return;
-      if (cfg_.use_repeat_context && !matched) {
+      if (cfg_.unique_sequence_targets && !matched) {
         // A fired segment with enough reinforced targets can still
         // predict a different context. Skip this unrelated replacement.
         const int index = idx_cell_seg(col, cell, best_seg);
@@ -837,20 +617,14 @@ void TemporalPoolerCalculator::update_distal(int time_step,
 
   executor_.run(taskflow).wait();
 
-  // Evidence for this step expires immediately. Retention history
-  // lasts for one uninterrupted run of pooling updates.
-  const bool consecutive = last_active_predict_support_time_ == time_step - 1 &&
-                           previous_input_time_ == time_step - 1;
-  for (int& flags : last_active_predict_support_by_column_) {
-    flags = consecutive ? (flags & Retained) : 0;
-  }
+  std::fill(last_active_predict_support_by_column_.begin(), last_active_predict_support_by_column_.end(), 0);
+  previous_confirmed_.swap(confirmed);
   for (int flat = 0; flat < num_cells; ++flat) {
     if (cell_support[static_cast<std::size_t>(flat)] == 0) {
       continue;
     }
     const int col = flat / cfg_.cells_per_column;
     last_active_predict_support_by_column_[col] |= cell_support[flat];
-    if (cell_support[flat] != Predicted) continue;
     if (!check_cell_time(active_cells_time, col, flat % cfg_.cells_per_column, time_step - 1)) {
       last_new_predicted_win_[col] = time_step;
     }

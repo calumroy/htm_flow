@@ -83,8 +83,6 @@ public:
     // The minimum permanence required for a distal synapse to be considered connected.
     float connect_permanence = 0.0f;
     bool unique_sequence_targets = false;
-    bool use_repeat_context = false;  // Use a single earlier group when a column wins again.
-    bool learn_disjoint_inputs = false;  // Allow backward proximal learning after disjoint groups.
   };
 
   explicit TemporalPoolerCalculator(const Config& cfg);
@@ -92,18 +90,10 @@ public:
   // -----------------------------------------------------------------------------
   // update_distal (ported from python `updateDistalTempPool`)
   //
-  // Update distal synapses (cell synapses) such that:
-  //   - If a cell is "active predictive" (predictive at t-1, active at t, and
-  //     its column is not bursting at t),
-  //     then reinforce a best-matching segment (based on the "prev2" learning
-  //     cells), otherwise try the oldest available segment. Repeat context
-  //     protects fired, reinforced segments from replacement. Never change
-  //     a segment claimed by sequence memory.
-  //   - With learn_disjoint_inputs, the first continuation of a predicted
-  //     cell can learn distally when a new, independently predicted winner
-  //     confirms the transition. Only the earlier input may earn retention credit.
-  //   - If `seq_permanence_inc <= 0` (distal permanence increases disabled),
-  //     update learning-entry tracking and support counts only.
+  // With unique targets, learn a pool from confirmed predictions at
+  // the previous step only when the same cell continues learning without
+  // bursting. Sequence slots remain reserved. The legacy path uses the
+  // learning-entry history described below.
   //
   // "prev2" is a list of candidate targets, not a snapshot at t-2.
   // Start with cells entering learning at t. Skip cells active at t-1.
@@ -153,6 +143,7 @@ public:
   //      entry reserves that slot. Omit only for a standalone pooler.
   //
   // State updated:
+  //   - previous_confirmed_ (distinct targets)
   //   - new_learn_cells_time_ / learn_entry_log_ (used to derive prev2 learning cells)
   //   - active-predict support by column (used by update_proximal)
   // -----------------------------------------------------------------------------
@@ -190,13 +181,6 @@ public:
   //      Case b extends pooling in both directions. See the note on
   //      `prev_predict_proximal_scale` in Config.
   //
-  //   c. With learn_disjoint_inputs, a correctly predicted winner may
-  //      learn the previous input after two steps without a recent repeat.
-  //      A confirmed first continuation can also maintain existing connections
-  //      to a denser previous input. It earns no credit for the current input.
-  //      When multiple previously retained columns partially match the
-  //      earlier pattern, backward credit can be limited to connected bits.
-  //      This uses the layer's proximal connection threshold.
   //
   // Those optional arguments are needed for case b: they tell this function
   // which columns are active now and which columns were predicted.
@@ -317,7 +301,7 @@ private:
       const std::unordered_set<int>& prev2_set,
       const std::vector<int>& active_segs_time,
       const std::vector<int>& learn_segs_time,
-      int origin_col, int origin_cell, bool consecutive) const;
+      int origin_col, int origin_cell) const;
 
   void get_segment_active_synapses(const std::vector<sequence_pooler::DistalSynapse>& distal_synapses,
                                    const std::vector<int>& active_cells_time,
@@ -343,24 +327,15 @@ private:
   static std::uint64_t splitmix64(std::uint64_t x);
   static std::size_t deterministic_pick(std::uint64_t seed, std::size_t mod);
 
-  using LearningGroup = std::vector<std::pair<int, int>>;
-  // Current learning cells and five preceding steps, owned by this layer.
-  std::array<LearningGroup, 6> recent_learning_;
-  // One byte per potential synapse, allocated only for disjoint learning.
-  std::vector<uint8_t> previous_inputs_;
-  int previous_input_time_ = -1;
-  bool learn_previous_input(int time, const std::vector<int>& inputs,
-                            const std::vector<float>& permanence, float threshold) const;
+  std::vector<std::pair<int, int>> previous_confirmed_;
+  std::vector<int> last_new_predicted_win_;
   Config cfg_;
 
   // GUI diagnostic only. Remove this with last_distal_update_time().
   std::vector<int> last_distal_update_time_;
 
-  // Per-column flags. Prediction and continuation expire each step.
-  // Retention history survives consecutive distal and proximal updates.
   std::vector<int> last_active_predict_support_by_column_; // (num_columns)
   int last_active_predict_support_time_{-1};
-  std::vector<int> last_new_predicted_win_; // Last non-burst entry per column.
 
   // Track last 2 timesteps when a cell first entered learning state.
   // Important: this stores *entry* timesteps only (not subsequent timesteps where the cell
