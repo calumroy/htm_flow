@@ -77,18 +77,39 @@ A newly active column can have several correctly predicted cells.
 They all become active and enter the learning state. A burst also
 activates several cells, but the layer selects just one learning cell.
 
-During a burst, sequence memory first looks for a matching segment.
-If none matches, it prefers an unused cell. If all cells have been used,
-it looks for a cell with a free segment and a segment whose live synapses
-all point to previously active columns. It learns the new context on a
-separate segment. Otherwise it prefers the cell with the fewest used
-segments. This choice affects which cells can predict the next input.
+During a burst, [sequence memory](../src/sequence_pooler/active_cells/active_cells.cpp)
+first looks for a matching segment. If none matches, it prefers an unused
+cell. After every cell has a sequence claim, the allocator can reuse a
+cell with room for another claim. Ordinarily every live target on one of
+its sequence segments must point to a previously active column.
 
-Sequence memory and pooling write to the same slots. With
-`unique_sequence_targets`, synapses start empty. Within the selected
-cell, sequence memory first looks for a slot with no sequence timestamp
-and no positive permanences. If none exists, the oldest sequence timestamp
-still wins. In particular, a full cell can still lose a pooling segment.
+With `unique_sequence_targets`, a second route opens once at least one
+cell in the column has no empty slots. Both sequence claims and live
+pooling synapses occupy space. A previously fired sequence slot can
+match **more than half the configured segment
+width** in exact predecessor cells with positive permanence. For example,
+six matches out of ten can guide the learning cell when a few earlier
+winners changed. They cannot fire a segment with an activation threshold
+of eight. The column still bursts. Both routes prefer more exact matches,
+then fewer sequence claims. With neither route available the usual
+least-used cell wins.
+
+### How sequence memory competes with pooling
+
+Both use the same slots. On the distinct-target path, sequence memory
+prefers a genuinely empty slot within the chosen cell. A slot with live
+synapses and no sequence claim may already predict a pool. If that slot
+has fired, compare every slot in the cell by the later of its sequence
+claim and last firing. Recycle the oldest, retaining the original choice
+on ties. This lets a stale sequence claim give way to a new sequence
+while a more recent pool survives. It also allows an older pool to be
+replaced. A slot that never fired has no such protection. If every slot
+is sequence-owned the existing sequence timestamp rule still applies.
+
+A firing records activity, including false predictions. It does not
+establish correctness or identify which version of a slot fired. These
+heuristics reduce some conflicts but cannot guarantee retention. See the
+[allocation tests](../test/unit/test_context_allocation.cpp).
 
 ## How one column can learn two inputs
 

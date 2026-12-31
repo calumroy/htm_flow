@@ -273,7 +273,7 @@ private:
                                   int time_step,
                                   bool on_cell) const;
 
-  /// Return the segment on the cell with the most active connected synapses,
+  /// Return the segment on the cell with the most active live synapses,
   /// provided it exceeds min_num_syn_threshold. Returns -1 otherwise.
   /// This identifies the segment that best "matches" the current context,
   /// which is needed to decide where to reinforce learning.
@@ -288,16 +288,19 @@ private:
   /// learning so that capacity is spread evenly.
   int find_num_segs(int origin_col, int origin_cell) const;
 
+  bool slot_empty(const std::vector<DistalSynapse>& distal_synapses, int index) const;
+
   /// Prefer an empty slot in the zero-initialised layout. Otherwise
   /// return the segment with the oldest sequence learning timestamp.
   int find_least_used_seg(const std::vector<DistalSynapse>& distal_synapses,
                           int origin_col,
                           int origin_cell) const;
 
-  /// Find a cell with space for a new segment whose learned inputs came
-  /// from the previous columns. Return -1 if no such cell exists.
+  /// Choose a related context for a separate segment during a burst.
+  /// Return -1 if no cell has both a related segment and spare capacity.
   int find_related_cell(const std::vector<DistalSynapse>& distal_synapses,
-                        int origin_col, int time_step) const;
+                        const std::vector<int>& active_segs_time,
+                        int origin_col, int time_step, bool allow_partial) const;
 
   /// Prefer a matching segment, then an unused cell, then a related cell.
   /// Otherwise use the cell with the fewest / least-recently-used segments.

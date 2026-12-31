@@ -62,6 +62,19 @@ The column may be learning B through its proximal synapses while the
 distal connection to A weakens. Check whether the segment still fires
 when the column finally wins.
 
+### The same winners can carry different context
+
+Compare learning masks as well as column IDs. Trace back to the first
+changed predecessor, especially if several columns burst together on
+the next step. Compare like histories in a continuous stream. A different
+earlier sequence can select a different cell for the same input.
+
+For a missing forecast, count connected targets against both the saved
+and current cue. A strong match only on the saved cue indicates drift.
+If the sequence claim changed, check the targets before and after the
+[replacement](TEMPORAL_POOLER.md#how-sequence-memory-competes-with-pooling).
+A low burst rate can coexist with lost predictions of later winners.
+
 ## What the pooler does to prevent bursts
 
 The [pooler](../src/temporal_pooler/temporal_pooler.cpp) cannot mark a

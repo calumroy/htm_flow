@@ -101,7 +101,9 @@ serve sequence memory and temporal pooling.
 - `unique_sequence_targets` starts with empty segments and prevents a
   target cell from counting twice on one segment. If only six distinct
   cells are available, no permanence increase can make them meet a
-  nine-cell requirement.
+  nine-cell requirement. The same option enables
+  [context reuse and replacement based on recent activity](TEMPORAL_POOLER.md#which-cells-supply-context)
+  during a burst. Neither rule lowers the prediction threshold.
 
 Check how many targets are active **together**. A segment with four
 connected synapses split between two disjoint pairs cannot fire from
