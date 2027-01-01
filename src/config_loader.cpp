@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <filesystem>
 #include <fstream>
+#include <limits>
 #include <sstream>
 #include <stdexcept>
 
@@ -51,8 +52,15 @@ void reject_unknown_keys(const YAML::Node& node,
   }
 }
 
+// "full" follows the actual input or column extent on that axis.
+// Missing keys and explicit numeric sizes retain their original meaning.
+int extent(const YAML::Node& node, const char* key, int fallback, int full) {
+  if (node[key] && node[key].Scalar() == "full") return full;
+  return get_or(node, key, fallback);
+}
+
 /// Parse a single layer configuration from a YAML node.
-HTMLayerConfig parse_layer_node(const YAML::Node& node) {
+HTMLayerConfig parse_layer_node(const YAML::Node& node, const HTMLayerConfig* lower = nullptr) {
   HTMLayerConfig cfg;
 
   // Input dimensions
@@ -71,21 +79,30 @@ HTMLayerConfig parse_layer_node(const YAML::Node& node) {
   cfg.num_column_rows = get_or(node, "num_column_rows", cfg.num_column_rows);
   cfg.num_column_cols = get_or(node, "num_column_cols", cfg.num_column_cols);
 
+  int input_width = cfg.num_input_cols;
+  int input_height = cfg.num_input_rows;
+  if (lower) {
+    if (lower->cells_per_column <= 0 || lower->num_column_cols <= 0 ||
+        lower->num_column_cols > std::numeric_limits<int>::max() / lower->cells_per_column)
+      throw std::runtime_error("Invalid lower layer output width");
+    input_width = lower->num_column_cols * lower->cells_per_column;
+    input_height = lower->num_column_rows;
+  }
+
   // Overlap / proximal topology
   if (node["overlap"]) {
     const auto& overlap = node["overlap"];
-    cfg.pot_width = get_or(overlap, "pot_width", cfg.pot_width);
-    cfg.pot_height = get_or(overlap, "pot_height", cfg.pot_height);
+    cfg.pot_width = extent(overlap, "pot_width", cfg.pot_width, input_width);
+    cfg.pot_height = extent(overlap, "pot_height", cfg.pot_height, input_height);
     cfg.center_pot_synapses = get_or(overlap, "center_pot_synapses", cfg.center_pot_synapses);
     cfg.connected_perm = get_or(overlap, "connected_perm", cfg.connected_perm);
     cfg.min_overlap = get_or(overlap, "min_overlap", cfg.min_overlap);
     cfg.min_potential_overlap = get_or(overlap, "min_potential_overlap", cfg.min_potential_overlap);
-    cfg.shuffle_potential_ties = get_or(overlap, "shuffle_potential_ties", cfg.shuffle_potential_ties);
     cfg.wrap_input = get_or(overlap, "wrap_input", cfg.wrap_input);
   }
   // Also support flat keys
-  cfg.pot_width = get_or(node, "pot_width", cfg.pot_width);
-  cfg.pot_height = get_or(node, "pot_height", cfg.pot_height);
+  cfg.pot_width = extent(node, "pot_width", cfg.pot_width, input_width);
+  cfg.pot_height = extent(node, "pot_height", cfg.pot_height, input_height);
   cfg.center_pot_synapses = get_or(node, "center_pot_synapses", cfg.center_pot_synapses);
   cfg.connected_perm = get_or(node, "connected_perm", cfg.connected_perm);
   cfg.min_overlap = get_or(node, "min_overlap", cfg.min_overlap);
@@ -95,13 +112,13 @@ HTMLayerConfig parse_layer_node(const YAML::Node& node) {
   // Inhibition
   if (node["inhibition"]) {
     const auto& inh = node["inhibition"];
-    cfg.inhibition_width = get_or(inh, "width", cfg.inhibition_width);
-    cfg.inhibition_height = get_or(inh, "height", cfg.inhibition_height);
+    cfg.inhibition_width = extent(inh, "width", cfg.inhibition_width, cfg.num_column_cols);
+    cfg.inhibition_height = extent(inh, "height", cfg.inhibition_height, cfg.num_column_rows);
     cfg.desired_local_activity = get_or(inh, "desired_local_activity", cfg.desired_local_activity);
     cfg.strict_local_activity = get_or(inh, "strict_local_activity", cfg.strict_local_activity);
   }
-  cfg.inhibition_width = get_or(node, "inhibition_width", cfg.inhibition_width);
-  cfg.inhibition_height = get_or(node, "inhibition_height", cfg.inhibition_height);
+  cfg.inhibition_width = extent(node, "inhibition_width", cfg.inhibition_width, cfg.num_column_cols);
+  cfg.inhibition_height = extent(node, "inhibition_height", cfg.inhibition_height, cfg.num_column_rows);
   cfg.desired_local_activity = get_or(node, "desired_local_activity", cfg.desired_local_activity);
   cfg.strict_local_activity = get_or(node, "strict_local_activity", cfg.strict_local_activity);
 
@@ -333,7 +350,6 @@ void emit_layer_node(YAML::Emitter& out, const HTMLayerConfig& cfg, int layer_in
   out << YAML::Key << "center_pot_synapses" << YAML::Value << cfg.center_pot_synapses;
   out << YAML::Key << "connected_perm" << YAML::Value << cfg.connected_perm;
   out << YAML::Key << "min_overlap" << YAML::Value << cfg.min_overlap;
-  out << YAML::Key << "shuffle_potential_ties" << YAML::Value << cfg.shuffle_potential_ties;
   out << YAML::Key << "min_potential_overlap" << YAML::Value << cfg.min_potential_overlap;
   out << YAML::Key << "wrap_input" << YAML::Value << cfg.wrap_input;
   out << YAML::EndMap;
@@ -397,7 +413,7 @@ HTMRegionConfig load_region_config(const std::string& yaml_path) {
 
     if (root["layers"] && root["layers"].IsSequence()) {
       for (const auto& layer_node : root["layers"]) {
-        cfg.layers.push_back(parse_layer_node(layer_node));
+        cfg.layers.push_back(parse_layer_node(layer_node, cfg.layers.empty() ? nullptr : &cfg.layers.back()));
       }
     } else {
       // Single layer config (no layers array)

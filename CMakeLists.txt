@@ -118,6 +118,8 @@ add_executable(htm_generated_stream EXCLUDE_FROM_ALL tools/diagnostics/generated
 target_link_libraries(htm_generated_stream PRIVATE htm_flow_core)
 add_executable(htm_full_stream EXCLUDE_FROM_ALL tools/diagnostics/full_stream.cpp)
 target_link_libraries(htm_full_stream PRIVATE htm_flow_core)
+add_executable(htm_pool_stream EXCLUDE_FROM_ALL tools/diagnostics/pool_stream.cpp)
+target_link_libraries(htm_pool_stream PRIVATE htm_flow_core)
 
 # Public include directories so consumers get the headers automatically.
 target_include_directories(htm_flow_core PUBLIC

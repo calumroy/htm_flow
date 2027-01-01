@@ -8,7 +8,7 @@
 #include <string>
 #include <vector>
 
-void run(int n, int bits, int w, int count, int seed, int mode, int passes, bool shuffled) {
+void run(int n, int bits, int w, int count, int seed, int mode, int passes) {
   htm_flow::HTMLayerConfig c;
   c.num_input_rows = c.num_column_rows = c.pot_height = c.inhibition_height = 1;
   c.num_input_cols = c.pot_width = bits;
@@ -18,7 +18,6 @@ void run(int n, int bits, int w, int count, int seed, int mode, int passes, bool
   c.desired_local_activity = w;
   c.wrap_input = c.center_pot_synapses = true;
   c.random_seed = seed;
-  c.shuffle_potential_ties = shuffled;
   c.cells_per_column = 4;
   c.max_segments_per_cell = 6;
   c.max_synapses_per_segment = std::min(16, w);
@@ -92,22 +91,21 @@ void run(int n, int bits, int w, int count, int seed, int mode, int passes, bool
             << correct << ' ' << scored << ' ' << ties << ' ' << layer.timestep() << ' ' << seconds << std::endl;
 }
 int main(int argc, char** argv) {
-  bool shuffled = false, quick = false, all = false;
+  bool quick = false, all = false;
   for (int i = 1; i < argc; ++i) {
     const std::string arg(argv[i]);
-    if (arg == "--shuffle") shuffled = true;
-    else if (arg == "--quick") quick = true;
+    if (arg == "--quick") quick = true;
     else if (arg == "--controls") all = true;
     else return 2;
   }
   if (quick) {
-    run(96, 64, 8, 4, 7013, 2, 5, shuffled);
+    run(96, 64, 8, 4, 7013, 2, 5);
     return 0;
   }
   for (int seed : {7013, 8127, 9481}) for (int mode : {2, 0, 1}) {
     if (!all && mode != 2) continue;
-    run(96, 64, 8, 4, seed, mode, 20, shuffled);
-    run(192, 128, 16, 12, seed, mode, 20, shuffled);
-    run(384, 256, 32, 24, seed, mode, 20, shuffled);
+    run(96, 64, 8, 4, seed, mode, 20);
+    run(192, 128, 16, 12, seed, mode, 20);
+    run(384, 256, 32, 24, seed, mode, 20);
   }
 }

@@ -101,7 +101,7 @@ struct HTMLayerConfig {
   bool temp_enabled = true;  ///< Enable/disable temporal pooling entirely
   float temp_spatial_permanence_inc = 0.01f;  ///< Proximal learning rate for temporal pooling
   float temp_active_predict_proximal_scale = 0.25f;  ///< Scale for correctly predicted active columns
-  float temp_prev_predict_proximal_scale = 0.0f;  ///< Scale for columns predicted at t-1 that lost inhibition at t
+  float temp_prev_predict_proximal_scale = 0.0f;  ///< Scale for extending confirmed wins to the following input
   float temp_sequence_permanence_inc = 0.02f;  ///< Default slightly favors distal TP learning over proximal pressure
   float temp_sequence_permanence_dec = 0.01f;  ///< Distal decay rate for inactive synapses in temporal pooling
 
@@ -111,7 +111,6 @@ struct HTMLayerConfig {
   bool log_timings = false;  ///< Log per-stage timing information for profiling
   std::optional<std::uint32_t> random_seed;  ///< Optional deterministic layer seed
   bool use_learning_context = false;  ///< Use learning cells for distal prediction and matching.
-  bool shuffle_potential_ties = false;  ///< Experimental per-column input rankings.
   bool unique_sequence_targets = false;  ///< Sample sequence synapses without replacement.
 };
 

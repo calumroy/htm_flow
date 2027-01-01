@@ -18,7 +18,7 @@ namespace overlap
     // Define a class to calculate the overlap values for columns in a single HTM layer
     OverlapCalculator::OverlapCalculator(int potential_width, int potential_height, int columns_width, int columns_height,
                                          int input_width, int input_height, bool center_pot_synapses, float connected_perm,
-                                         int min_overlap, bool wrap_input, bool shuffle_potential_ties)
+                                         int min_overlap, bool wrap_input)
         : center_pot_synapses_(center_pot_synapses),
           wrap_input_(wrap_input),
           potential_width_(potential_width),
@@ -51,21 +51,7 @@ namespace overlap
         // Construct a tiebreaker matrix for the columns potential synapses.
         // It contains small values that help resolve any ties in potential overlap scores for columns.
         const int width = potential_height * potential_width;
-        if (shuffle_potential_ties) {
-            // Each column ranks inputs independently. The total weight of
-            // one row is 0.5, so a tie cannot outweigh an extra input bit.
-            tf::Taskflow graph;
-            graph.for_each_index(0, num_columns_, 1, [this, width](int row) {
-                auto begin = pot_syn_tie_breaker_.begin() + static_cast<std::size_t>(row) * width;
-                const float scale = 1.0f / (float(width) * (width + 1.0f));
-                for (int i = 0; i < width; ++i) begin[i] = (i + 1) * scale;
-                std::mt19937 generator(row);
-                std::shuffle(begin, begin + width, generator);
-            });
-            htm_flow::layer_executor().run(graph).get();
-        } else {
-            parallel_make_pot_syn_tie_breaker(pot_syn_tie_breaker_, {num_columns_, width});
-        }
+        parallel_make_pot_syn_tie_breaker(pot_syn_tie_breaker_, {num_columns_, width});
 
         // Make the column input potential synapse tie breaker matrix.
         parallel_make_col_tie_breaker(col_tie_breaker_, columns_height_, columns_width_);

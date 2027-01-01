@@ -1540,17 +1540,3 @@ TEST(OverlapGraph, FirstRunAndReplayUseCurrentInputs) {
         EXPECT_EQ(mask.num_tasks() + sums.num_tasks(), size);
     }
 }
-
-TEST(OverlapCalculatorTest, PotentialRankingDependsOnInputAndRespectsCount) {
-    for (int width : {8, 64, 256}) {
-        overlap::OverlapCalculator calculator(width, 1, 32, 1, width, 1, true, 0.3f, 1, true, true);
-        const auto weights = calculator.get_pot_syn_tie_breaker();
-        std::set<int> preferred;
-        for (int c = 0; c < 32; ++c) {
-            auto start = weights.begin() + c * width;
-            preferred.insert(int(std::max_element(start, start + width) - start));
-            EXPECT_LT(std::accumulate(start, start + width, 0.0), 1.0);
-        }
-        EXPECT_GT(preferred.size(), 1u);
-    }
-}
