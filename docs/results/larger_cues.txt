@@ -1,0 +1,2 @@
+bits columns winners length patterns shared repeat noise seed pooling words spatial within retained boundaries across actual predicted hits bursts trials nonempty recognised guesses forecast joint active_forecast active_joint added found false_alarms new_bursts continued_bursts transitions burst_free
+256 192 12 6 4 3 0 0 27479 0 120 120 1200 242 240 26 1200 1028 875 129 20 15 5 0 0 0 0 0 958 872 153 86 43 100 66

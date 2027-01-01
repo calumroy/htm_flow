@@ -18,7 +18,8 @@ namespace sequence_pooler {
 //
 // When a column becomes active:
 // - If any cells were correctly predicted (predictive at t-1 with an active sequence
-//   segment), ALL such cells become active and enter learning. Multiple cells per column
+//   segment), all such cells normally activate. After a repeated conflict,
+//   prefer the strongest match or allocate a previously unused cell. Multiple cells per column
 //   can be predicted simultaneously, which naturally handles overlapping sequences sharing
 //   common column activations.
 // - If no cell was predicted, the column "bursts" (all cells become active), representing
@@ -346,6 +347,18 @@ private:
   std::vector<std::pair<int, int>> current_learn_cells_list_;
   std::vector<std::pair<int, int>> prev_learn_cells_list_;
   std::vector<int> previous_context_;
+  struct Conflict {
+    int missing = -1;
+    int alternative = -1;
+    bool repeated = false;
+  };
+  std::vector<Conflict> conflicts_;
+  void trace_failed_sources(int time_step, const std::vector<uint8_t>& active_cols,
+                            const std::vector<int>& predictions, const std::vector<int>& fired,
+                            const std::vector<DistalSynapse>& synapses);
+  int select_context(int col, int time_step, const std::vector<int>& predictions,
+                     const std::vector<int>& fired, const std::vector<DistalSynapse>& synapses,
+                     bool& allocate) const;
   // Last timestep each segment was selected as a learning target.
   std::vector<int> learn_segs_time_;
 

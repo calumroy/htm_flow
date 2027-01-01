@@ -1,6 +1,7 @@
 #include <htm_flow/sequence_pooler/active_cells.hpp>
 
 #include <algorithm>
+#include <atomic>
 #include <cassert>
 #include <htm_flow/sequence_pooler/distinct_targets.hpp>
 #include <tuple>
@@ -587,6 +588,9 @@ void ActiveCellsCalculator::calculate_active_cells(int time_step,
     active_cols[static_cast<size_t>(c)] = 1;
   }
 
+  if (cfg_.unique_sequence_targets && cfg_.use_learning_context && time_step > 2)
+    trace_failed_sources(time_step, active_cols, predict_cells_time, active_segs_time, distal_synapses);
+
   // Save the previous timestep's learning cells list (used by new_random_prev_learn_synapses
   // to create new synapses connected to cells that were in the learn state one timestep ago).
   // Take a snapshot before parallel tasks write this step's cell timestamps.
@@ -636,18 +640,18 @@ void ActiveCellsCalculator::calculate_active_cells(int time_step,
           bool active_cell_chosen = false;
           bool learning_cell_chosen = false;
 
-          // Check if any cell was predicting it would become active on the previous timestep.
-          // If a cell was predictive at (t-1) AND has a sequence segment active at (t-1),
-          // then that segment was predicting the cell would be active now — activate it
-          // and set it into learning.
-          //
-          // We do NOT break after the first match: multiple cells in the same column may
-          // be set to learning if multiple sequence segments correctly predicted.
+          bool allocate = false;
+          int choice = -1;
+          if (cfg_.unique_sequence_targets && cfg_.use_learning_context && !conflicts_.empty())
+            choice = select_context(c, time_step, predict_cells_time, active_segs_time,
+                                    distal_synapses, allocate);
           for (int i = 0; i < cfg_.cells_per_column; ++i) {
-            if (check_cell_predicting(predict_cells_time, c, i, time_step - 1) &&
-                check_cell_has_sequence_seg(active_segs_time, c, i, time_step - 1)) {
-              active_cell_chosen = true;
-              set_active_cell(c, i, time_step);
+            if (choice >= 0 ? i != choice :
+                !(check_cell_predicting(predict_cells_time, c, i, time_step - 1) &&
+                  check_cell_has_sequence_seg(active_segs_time, c, i, time_step - 1))) continue;
+            active_cell_chosen = true;
+            set_active_cell(c, i, time_step);
+            if (!allocate) {
               learning_cell_chosen = true;
               set_learn_cell(c, i, time_step);
             }
@@ -668,6 +672,7 @@ void ActiveCellsCalculator::calculate_active_cells(int time_step,
             // match_found indicates whether a cell had a segment with enough matching synapses.
             // If false, a new segment should be created (overwrite the least-used segment).
             const auto [cell, seg, match_found] =
+                allocate ? std::make_tuple(choice, 0, false) :
                 get_best_matching_cell(distal_synapses, active_segs_time, c, time_step);
             set_learn_cell(c, cell, time_step);
 
@@ -722,6 +727,101 @@ void ActiveCellsCalculator::calculate_active_cells(int time_step,
 
   // Save the previous active columns array (Python: self.prevActiveCols = activeColumns).
   prev_active_cols_ = active_cols;
+}
+
+// Each source cell remembers one pair of cues. Many failed forecasts in the
+// same step amount to one observation. Only the receiver knows it lost.
+void ActiveCellsCalculator::trace_failed_sources(
+    int t, const std::vector<uint8_t>& active_cols, const std::vector<int>& predictions,
+    const std::vector<int>& fired, const std::vector<DistalSynapse>& synapses) {
+  const int cells = cfg_.num_columns * cfg_.cells_per_column;
+  if (conflicts_.empty()) conflicts_.resize(cells);
+  std::vector<std::atomic<bool>> implicated(cells);
+  tf::Taskflow graph;
+  auto clear = graph.for_each_index(0, cells, 1, [&](int i) { implicated[i].store(false); });
+  auto mark = graph.for_each_index(0, cells, 1, [&](int i) {
+    const int col = i / cfg_.cells_per_column, cell = i % cfg_.cells_per_column;
+    if (active_cols[col] || !check_cell_predicting(predictions, col, cell, t-1)) return;
+    for (int k = 0; k < cfg_.max_segments_per_cell; ++k) {
+      const int seg = idx_cell_seg(col, cell, k);
+      if (fired[seg] != t-1) continue;
+      for (int j = 0; j < cfg_.max_synapses_per_segment; ++j) {
+        const auto& s = synapses[seg * cfg_.max_synapses_per_segment + j];
+        if (s.perm > std::max(cfg_.new_syn_permanence, cfg_.connect_permanence) &&
+            check_cell_learn(s.target_col, s.target_cell, t-1))
+          implicated[s.target_col * cfg_.cells_per_column + s.target_cell].store(true);
+      }
+    }
+  });
+  auto record = graph.for_each_index(0, cells, 1, [&](int i) {
+    if (!implicated[i].load()) return;
+    const int col = i / cfg_.cells_per_column, cell = i % cfg_.cells_per_column;
+    if (check_cell_learn(col, cell, t-2) || !check_cell_predicting(predictions,col,cell,t-2)) return;
+    // previous_context_ still describes the input to this source at t-2.
+    int best = -1, best_seg = -1, missing = -1;
+    for (int k = 0; k < cfg_.max_segments_per_cell; ++k) {
+      const int seg = idx_cell_seg(col, cell, k);
+      if (fired[seg] != t-2) continue;
+      int absent = -1, hits = 0;
+      for (int j = 0; j < cfg_.max_synapses_per_segment; ++j) {
+        const auto& s = synapses[seg * cfg_.max_synapses_per_segment + j];
+        if (s.perm <= 0) continue;
+        if (in_context(s.target_col,s.target_cell,t-2)) ++hits;
+        else if (s.perm > cfg_.new_syn_permanence)
+          absent = s.target_col * cfg_.cells_per_column + s.target_cell;
+      }
+      if (hits > best) { best = hits; best_seg = seg; missing = absent; }
+    }
+    if (missing < 0) return;
+    const auto start = synapses.begin() + best_seg * cfg_.max_synapses_per_segment;
+    for (const auto& cue : prev_learn_cells_list_) {
+      if (std::any_of(start, start + cfg_.max_synapses_per_segment, [&](const auto& s) {
+            return s.perm > 0 && s.target_col == cue.first && s.target_cell == cue.second;
+          })) continue;
+      const int alt = cue.first * cfg_.cells_per_column + cue.second;
+      auto& trace = conflicts_[i];
+      trace = {missing, alt, trace.missing == missing && trace.alternative == alt};
+      break;
+    }
+  });
+  clear.precede(mark);
+  mark.precede(record);
+  executor_.run(graph).wait();
+}
+
+// Return -1 to keep the usual treatment of ambiguous predictions.
+int ActiveCellsCalculator::select_context(int col, int t, const std::vector<int>& predictions,
+    const std::vector<int>& fired, const std::vector<DistalSynapse>& synapses, bool& allocate) const {
+  int best = 0, winner = -1;
+  bool disputed = false, conflict = false;
+  const auto present = [&](int id) {
+    return in_context(id / cfg_.cells_per_column, id % cfg_.cells_per_column, t-1);
+  };
+  for (int cell = 0; cell < cfg_.cells_per_column; ++cell) {
+    if (!check_cell_predicting(predictions,col,cell,t-1)) continue;
+    const auto& trace = conflicts_[col * cfg_.cells_per_column + cell];
+    disputed |= trace.repeated;
+    for (int k = 0; k < cfg_.max_segments_per_cell; ++k) {
+      const int seg = idx_cell_seg(col,cell,k);
+      if (fired[seg] != t-1) continue;
+      const int hits = segment_num_synapses_active(synapses,col,cell,k,t,true);
+      if (hits > best) {
+        best = hits;
+        winner = cell;
+        conflict = trace.repeated && !present(trace.missing) && present(trace.alternative);
+      } else if (hits == best && cell != winner) winner = -1;
+    }
+  }
+  if (!disputed || winner < 0) return -1;
+  if (conflict) {
+    for (int cell = 0; cell < cfg_.cells_per_column; ++cell) {
+      bool unused = true;
+      for (int k = 0; k < cfg_.max_segments_per_cell; ++k)
+        if (!slot_empty(synapses,idx_cell_seg(col,cell,k))) { unused = false; break; }
+      if (unused) { allocate = true; return cell; }
+    }
+  }
+  return winner;
 }
 
 } // namespace sequence_pooler
