@@ -670,6 +670,9 @@ void ActiveCellsCalculator::calculate_active_cells(int time_step,
             const auto [cell, seg, match_found] =
                 get_best_matching_cell(distal_synapses, active_segs_time, c, time_step);
             set_learn_cell(c, cell, time_step);
+            // Keep the learning cell as context for the next input. With no
+            // predecessors there is no transition to store or replace.
+            if (cfg_.unique_sequence_targets && prev_learn_cells_list_.empty()) return;
 
             const int flat = c * cfg_.cells_per_column + cell;
 

@@ -120,11 +120,7 @@ namespace overlap
         /// make_pot_syn_tie_breaker - Create a tie breaker matrix for potential synapses.
         ///
         /// The default ranking uses a position ramp and a smaller column bias.
-        /// holding small values for each element. The tie breaker values are created such that for a particular row in the
-        /// colInputPotSyn grid, the sum of all tie breaker values in that row is less than 0.5.
-        /// The tie breaker values are all multiples of the same number and each row has a different pattern of tie breaker values.
-        /// This is done by sliding the previous row's values along by 1 and wrapping at the end of the row.
-        /// The tie breaker matrix is used to resolve situations where columns have the same overlap number.
+        /// The total bias on each row is at most half an input bit.
         ///
         /// @param[in,out] pot_syn_tie_breaker The 2D vector of floats representing the tie breaker matrix.
         /// @param[in] size A pair of integers representing the height and width of the tie breaker matrix.

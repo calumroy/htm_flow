@@ -120,3 +120,19 @@ TEST(ContextAllocationPressure, FullCellCanStillIdentifyAContext) {
     EXPECT_EQ(calc.get_learn_segs_time()[1], 6);
   }
 }
+
+TEST(ContextAllocationPressure, EmptyHistoryDoesNotConsumeOrReplaceASegment) {
+  sequence_pooler::ActiveCellsCalculator calc({4,2,1,2,1,0.3f,0.2f,true,true});
+  std::vector<sequence_pooler::DistalSynapse> synapses(16);
+  std::vector<int> predictions(16, -1), segments(8, -1);
+  calc.calculate_active_cells(1, {0}, predictions, segments, synapses);
+  EXPECT_EQ(calc.get_current_learn_cells_list().size(), 1u);
+  EXPECT_EQ(calc.get_learn_segs_time()[0], -1);
+  calc.calculate_active_cells(2, {1}, predictions, segments, synapses);
+  EXPECT_EQ(calc.get_learn_segs_time()[2], 2);
+  calc.calculate_active_cells(3, {}, predictions, segments, synapses);
+  calc.calculate_active_cells(4, {1}, predictions, segments, synapses);
+  EXPECT_EQ(calc.get_learn_segs_time()[2], 2);
+  EXPECT_EQ(calc.get_learn_segs_time()[3], -1);
+  EXPECT_EQ(calc.get_seg_ind_update_active()[3], -1);
+}
