@@ -1,3 +1,4 @@
+#include "recognition.hpp"
 // Direct column input. No spatial learning, proximal updates or resets.
 #include <algorithm>
 #include <iostream>
@@ -40,23 +41,30 @@ void run(int n, int w, int count, int seed, bool pool, int training = 20) {
   TemporalPoolerCalculator tp({n,4,6,width,1,0,0,0,.1f,.01f,threshold,.3f,.2f,true});
   std::vector<DistalSynapse> s(n*4*6*width);
   int t = 0, hits = 0, predicted = 0, actual = 0, bursts = 0;
+  Recognition recognition(n);
   for (int pass = 0; pass < training + 5; ++pass) {
     std::shuffle(patterns.begin(), patterns.end(), rng);
-    for (const auto& pattern : patterns) for (int symbol : pattern) {
+    for (const auto& pattern : patterns) for (int pos = 0; pos < int(pattern.size()); ++pos) {
+      const int symbol = pattern[pos];
       const auto& input = alphabet[symbol];
-      if (pass >= training) {
+      std::vector<int> forecast(n);
+      if (pass >= training && pos) {
         actual += w;
         const auto& times = p.get_predict_cells_time();
         for (int c = 0; c < n; ++c) {
           auto start = times.begin() + c * 8;
           if (std::find(start, start+8, t) == start+8) continue;
+          forecast[c] = 1;
           ++predicted;
           hits += std::find(input.begin(), input.end(), c) != input.end();
         }
       }
       a.calculate_active_cells(++t, input, p.get_predict_cells_time(), p.get_active_segs_time(), s);
-      if (pass >= training) {
-        const auto& b = a.get_burst_cols_time();
+      const auto& b = a.get_burst_cols_time();
+      recognition.observe(input, std::accumulate(forecast.begin(), forecast.end(), 0),
+          [&](int col) { return forecast[col]; },
+          [&](int col) { return b[2*col] == t || b[2*col+1] == t; }, pass >= training && pos);
+      if (pass >= training && pos) {
         bursts += std::count(b.begin(), b.end(), t);
       }
       p.calculate_predict_cells(t, a.get_learn_cells_time(), s);
@@ -72,7 +80,7 @@ void run(int n, int w, int count, int seed, bool pool, int training = 20) {
     }
   }
   std::cout << n << ' ' << w << ' ' << count << ' ' << seed << ' ' << pool << ' '
-            << hits << ' ' << predicted << ' ' << actual << ' ' << bursts << std::endl;
+            << hits << ' ' << predicted << ' ' << actual << ' ' << bursts << recognition << std::endl;
 }
 
 int main(int argc, char** argv) {

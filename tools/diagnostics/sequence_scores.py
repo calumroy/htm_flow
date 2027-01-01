@@ -48,7 +48,11 @@ def score(rows, layer, start, end, shared, positions=range(1, 8)):
                 result["unpredicted_old"] += len((prev-win)-pred)
                 result["new_hits"] += len((win-prev)&pred)
                 result["new_total"] += len(win-prev)
-                result["new_pred"] += len(pred-prev)
+                result["new_pred"] += len((win-prev)&pred) + len(extra)
+                result["new_burst"] += len(burst-prev)
+                result["continued_burst"] += len(burst&prev)
+                result["clean_steps"] += int(not burst)
+                result["continued_hits"] += len(win & pred & prev)
                 result["winner_drift_miss"] += len(missing-old)
                 result["winner_drift_extra"] += len(extra&old)
                 if levels is not None:
@@ -66,6 +70,8 @@ def score(rows, layer, start, end, shared, positions=range(1, 8)):
                     if context == other_cells:
                         result["merged_extra"] += len(extra)
                         result["merged_wrong"] += len(extra & other)
+                    result["branch_new"] += len(win-prev)
+                    result["branch_new_hits"] += len((win-prev)&pred)
                     result["branch_miss"] += len(missing)
                     result["branch_hit"] += len(pred&win)
                     result["branch_total"] += len(win)
@@ -77,7 +83,9 @@ def score(rows, layer, start, end, shared, positions=range(1, 8)):
 def display(c):
     def pct(a, b):
         return round(100*c[a]/c[b], 2) if c[b] else None
-    return [pct("hits", "predicted"), pct("hits", "actual"), pct("burst", "actual"),
+    return [pct("new_hits", "new_pred"), pct("new_hits", "new_total"),
+            pct("new_burst", "new_total"), pct("clean_steps", "steps"),
+            pct("hits", "predicted"), pct("hits", "actual"), pct("burst", "actual"),
             pct("changed", "actual"), pct("same_cells", "steps")]
 
 
@@ -93,7 +101,7 @@ def main():
     parser.add_argument("directory", type=Path)
     parser.add_argument("--train", type=int, default=200)
     args = parser.parse_args()
-    print("shared layer window precision recall bursting changed_winners identical_learning_sets")
+    print("shared layer window entry_precision entry_recall entry_burst burst_free full_precision full_recall bursting changed_winners identical_learning_sets")
     if args.train < 100:
         parser.error("Use at least 100 training passes")
     for shared in (0, 1, 3, 5):
@@ -104,7 +112,9 @@ def main():
             for seed, r in zip((6301, 9221), pair):
                 windows = [display(score(r, layer, end-19, end, shared))
                            for end in [args.train-40, args.train-20, args.train]]
-                spread = max(max(x)-min(x) for x in list(zip(*windows))[:2])
+                metrics = list(zip(*windows))[:2]
+                spread = (max(max(x)-min(x) for x in metrics)
+                          if all(None not in x for x in metrics) else float("inf"))
                 print("training", shared, seed, layer+1, windows, "spread", round(spread, 2), "unsettled" if spread > 3 else "within_3pp")
             for end in (20, 60, 100, args.train-20, args.train, args.train+20):
                 c = sum((score(r, layer, max(2, end-19), end, shared) for r in pair), Counter())

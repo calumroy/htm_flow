@@ -8,8 +8,7 @@ visible even when every implementation check passes.
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
 cmake --build build --target htm_pool_suite
 python3 tools/diagnostics/check_pools.py --run ./build/htm_pool_suite
-python3 tools/diagnostics/check_pools.py --results docs/results/local.txt
-python3 tools/diagnostics/check_pools.py --results docs/results/repeated.txt
+python3 -m unittest discover -s tools/diagnostics
 ```
 
 ## What the tests cover
@@ -21,15 +20,15 @@ scoring, fixed winner counts and fixed sparsity. Each case has a fresh
 network. Layer 1 learns spatial and sequence representations. Layer 2
 runs with temporal pooling off and on. Both use Taskflow and real inhibition.
 
-After 20 shuffled training passes freeze the winning columns for each
+After 200 shuffled training passes freeze the winning columns for each
 input and the repeated nonbursting winners for each second half. Score
 five further passes while learning continues. The stream contains no reset
 or marker. Labels and midpoints exist only in the scorer.
 
 - Spatial accuracy matches layer 1 winners to input references. This
   measures recognition under continuing learning, not unseen category learning.
-- Next-step precision and recall compare predicted columns with the next
-  winners within each pattern. Exclude shuffled transitions between patterns.
+- [Entry precision and recall](SEQUENCE_LEARNING.md) count new winners
+  and penalise every false forecast. Exclude shuffled transitions between patterns.
 - Retention counts winners that also won one step earlier. Compare within
   patterns, across pattern boundaries and with pooling disabled. Shared
   inputs alone can cause retention. The boundary control includes any
@@ -42,15 +41,26 @@ or marker. Labels and midpoints exist only in the scorer.
   half starts. Joint success requires a correct forecast followed by correct
   recognition. The denominator includes every trial, even an empty reference.
 
+- The active-cell forecast uses only layer 2 active cell identities on the
+  last step before the midpoint. Compare them with frozen sets of cells
+  active at least twice in the second half. `active_joint` also requires the
+  observed ending to match. All active cells, including bursts, contribute.
+  Compare burst rates and the off control before attributing success to pooling.
+
 The proposed acceptance targets are engineering goals. They never enter the
 learner. Require at least 90% spatial and pool recognition, at least 80%
-next-step precision, recall and joint success, and at most 10% bursting.
+entry precision, entry recall and both joint scores, and at most 10%
+bursting among new and all winners separately. The active joint score
+must also match or beat the off control.
 Retention must exceed both controls. Pool recognition and joint success must
 match or beat the off control. The sensory result must match between runs.
 Require all cases to pass. This finite suite cannot prove generalisation.
 Use fresh held-out patterns before accepting a change tuned on these cases.
 
-## Results
+## Historical results after 20 training passes
+
+These files use all winners for recall. They lack new-winner counts
+and active-cell forecasts. The current checker rejects them explicitly.
 
 Each column covers 2,000 scored inputs and 200 pattern presentations.
 Both off runs produced identical counts. Neither enabled rule passed any
@@ -74,3 +84,13 @@ The earlier whole-pattern diagnostic gave 79/120 correct with repeated
 evidence and 63/120 with the previous rule. It counts any repeated winner,
 including bursts. It uses different streams, reference matching and training
 duration. The broader test above shows why that improvement is insufficient.
+
+## First three paired checks with the revised scoring
+
+[Six network runs](results/entry_pairs.txt) cover the first three cases
+after 200 training passes. This is a partial run. The checker requires
+all eight pairs for acceptance. With pooling on, current active cells
+matched the future cell pool in 0/60 trials. The off control also scored
+0/60. Predictive columns identified the future column pool in 19/60
+trials with pooling on and 20/60 with it off. These are different readouts
+and reference sets. The trained patterns are familiar to the network.

@@ -1,8 +1,9 @@
 # Temporal pooling in HTM Flow
 
 HTM Flow tries to represent a familiar sequence with some of the same
-columns as the input changes. The aim is for the cells in those columns
-to predict the next sequence before it starts.
+columns as the input changes. The aim is to recognise the current
+sequence and anticipate what comes next from the active cells of a higher
+layer alone. A separate test uses cells in the predictive state.
 
 If you know Numenta's Temporal Memory, this repository calls that part
 **sequence memory**. The code calls the cells selected for learning
@@ -28,7 +29,11 @@ After C, a cell in column 2 might be predictive. If column 2 distinguishes
 `D E F` from other possible sequences, that prediction tells us more than
 which columns will win for D. It does not tell us the order of E and F.
 
-There are three different questions:
+For `1,4` followed by `1,7`, predicting only 7 covers the sole new
+feature. Column 1 can continue without a fresh forecast. Keep counting
+a burst on 1 if it persists. See [scoring](SEQUENCE_LEARNING.md).
+
+Ask four questions.
 
 1. **Recognition:** After seeing `D E F`, can we identify it from the
    columns that won more than once?
@@ -38,6 +43,12 @@ There are three different questions:
    still fire with only the cells that were active more than once in
    `A B C` and are still active at C? If only cells specific to C suffice,
    the test has not established that the pooled representation was needed.
+
+4. **Can current activity identify the continuation?** Freeze references
+   for the prefix and ending. Compare the active cells at C with each
+   set before D. A prefix match can suggest a learnt continuation.
+   Only a separate ending match demonstrates that the current activity
+   already resembles the later pool. Check against pooling off.
 
 The numbers above illustrate the idea. A real segment usually needs
 several connected synapses to fire. A column that was active at A and B

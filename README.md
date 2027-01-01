@@ -12,6 +12,19 @@ HTM is a biologically-inspired machine learning algorithm that models the neocor
 
 The architecture allows flexible configuration and testing of single layers, multi-layer regions, or complete networks.
 
+## What the network should learn
+
+A feature that stays present can keep its active cell. Evaluate whether
+the network anticipates new features, avoids false predictions and recognises
+the transition without bursting. Reconstructing every next winner is a
+separate task. See [sequence scoring](docs/SEQUENCE_LEARNING.md).
+
+The longer term goal is to identify a familiar sequence and anticipate its
+continuation from the active cells of a higher layer alone. Check whether
+temporal pooling improves this over the same network with pooling disabled.
+See the [constitution](docs/HTM_FLOW_CONSTITUTION.md) and
+[paired tests](docs/POOL_VALIDATION.md).
+
 ## Sequence-Memory Segment Learning
 
 An active distal segment predicts its cell for the next timestep.

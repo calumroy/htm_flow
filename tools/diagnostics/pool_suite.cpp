@@ -1,3 +1,4 @@
+#include "recognition.hpp"
 // Continuous two-layer trials. Only the scorer knows the token and phrase IDs.
 #include <htm_flow/htm_region.hpp>
 #include <algorithm>
@@ -65,13 +66,17 @@ void run(Case c, bool pooling) {
   int spatial_hits = 0, trials = 0, nonempty = 0, recognised = 0, hits = 0, guesses = 0;
   int forecast_hits = 0, joint = 0, retained = 0, within = 0, across = 0, boundaries = 0;
   int actual = 0, predicted = 0, bursts = 0, words = 0;
-  Set last, prediction;
-  constexpr int train = 20;
+  Set last, prediction, active_cells;
+  Recognition recognition(c.columns);
+  std::vector<Set> cell_refs(c.count);
+  int active_forecast = 0, active_joint = 0;
+  constexpr int train = 200;
   for (int pass = 1; pass <= train + 5; ++pass) {
     std::shuffle(order.begin(), order.end(), order_rng);
     for (int id : order) {
       Set counts(c.columns);
-      int guess = -1;
+      Set cell_counts(c.columns * cfg.layers.back().cells_per_column);
+      int guess = -1, from_active = -1;
       for (int pos = 0; pos < c.length; ++pos) {
         int origin = (pos > 0 && pos <= c.shared) ? id - id % 2 : id;
         int token = origin * c.length + (c.repeats && pos == split + 1 ? split : pos);
@@ -83,7 +88,10 @@ void run(Case c, bool pooling) {
           while (input[b]) b = (b + 1) % c.bits;
           std::swap(input[a], input[b]);
         }
-        if (pass > train && pos == split) guess = identify(prediction, refs);
+        if (pass > train && pos == split) {
+          guess = identify(prediction, refs);
+          from_active = identify(active_cells, cell_refs);
+        }
         net.set_input(input);
         net.step();
         if (pass < train) continue;
@@ -106,7 +114,20 @@ void run(Case c, bool pooling) {
           }
         }
         const auto& burst = upper.burst_columns_time();
+        recognition.observe(active, prediction.size(),
+            [&](int col) { return std::binary_search(prediction.begin(), prediction.end(), col); },
+            [&](int col) { return burst[2*col] == upper.timestep() || burst[2*col+1] == upper.timestep(); },
+            pass > train && pos > 0);
+        active_cells.clear();
+        const auto snap = upper.snapshot();
         for (int col : active) {
+          const auto mask = snap.column_cell_masks[col].active;
+          for (int j = 0; j < upper.config().cells_per_column; ++j) {
+            if (!(mask & (1u << j))) continue;
+            const int cell = col * upper.config().cells_per_column + j;
+            active_cells.push_back(cell);
+            if (pos >= split) ++cell_counts[cell];
+          }
           const bool bursting = burst[2*col] == upper.timestep() || burst[2*col+1] == upper.timestep();
           if (pass > train && pos) bursts += bursting;
           if (pos >= split && !bursting) ++counts[col];
@@ -122,9 +143,17 @@ void run(Case c, bool pooling) {
       }
       Set pool;
       for (int col = 0; col < c.columns; ++col) if (counts[col] >= 2) pool.push_back(col);
-      if (pass == train) refs[id] = pool;
+      Set cell_pool;
+      for (int j = 0; j < int(cell_counts.size()); ++j)
+        if (cell_counts[j] >= 2) cell_pool.push_back(j);
+      if (pass == train) {
+        refs[id] = pool;
+        cell_refs[id] = cell_pool;
+      }
       if (pass > train) {
         ++trials;
+        active_forecast += from_active == id;
+        active_joint += from_active == id && identify(cell_pool, cell_refs) == id;
         nonempty += !pool.empty();
         bool correct = identify(pool, refs) == id;
         recognised += correct;
@@ -138,13 +167,13 @@ void run(Case c, bool pooling) {
                 int(pooling),words,spatial_hits,within,retained,boundaries,across,actual,predicted,
                 hits,bursts,trials,nonempty,recognised,guesses,forecast_hits,joint})
     std::cout << x << ' ';
-  std::cout << std::endl;
+  std::cout << active_forecast << ' ' << active_joint << recognition << std::endl;
 }
 }  // namespace
 
 int main() {
   std::cout << "bits columns winners length patterns shared repeat noise seed pooling words spatial "
-               "within retained boundaries across actual predicted hits bursts trials nonempty recognised guesses forecast joint\n";
+               "within retained boundaries across actual predicted hits bursts trials nonempty recognised guesses forecast joint active_forecast active_joint added found false_alarms new_bursts continued_bursts transitions burst_free\n";
   for (auto c : std::vector<Case>{
       {64,96,6,6,4,0,0,0,3413}, {128,128,8,8,4,0,0,0,6301},
       {128,128,8,8,4,5,0,0,6301}, {128,256,8,8,4,5,0,0,6301},

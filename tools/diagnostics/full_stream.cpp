@@ -1,3 +1,4 @@
+#include "recognition.hpp"
 // Measure a full HTM layer from binary inputs. No resets or boundary cues.
 #include <htm_flow/htm_layer.hpp>
 #include <algorithm>
@@ -52,13 +53,20 @@ void run(int n, int bits, int w, int count, int seed, int mode, int passes) {
   std::vector<int> forecast(n);
   std::vector<std::vector<int>> reference(alphabet.size());
   const auto start = std::chrono::steady_clock::now();
+  Recognition recognition(n);
   for (int pass = 0; pass < passes+5; ++pass) {
     std::shuffle(patterns.begin(), patterns.end(), rng);
-    for (const auto& pattern : patterns) for (int symbol : pattern) {
+    for (const auto& pattern : patterns) for (int pos = 0; pos < int(pattern.size()); ++pos) {
+      const int symbol = pattern[pos];
       layer.set_input(alphabet[symbol]);
       layer.step();
       const auto& winners = layer.active_column_indices();
       if (pass == passes-1) reference[symbol] = winners;
+      const auto& history = layer.burst_columns_time();
+      recognition.observe(layer.active_column_indices(), std::accumulate(forecast.begin(), forecast.end(), 0),
+          [&](int col) { return forecast[col]; },
+          [&](int col) { return history[2*col] == layer.timestep() || history[2*col+1] == layer.timestep(); },
+          pass >= passes && pos);
       if (pass >= passes) {
         ++scored;
         int best = 0, choice = -1;
@@ -71,11 +79,12 @@ void run(int n, int bits, int w, int count, int seed, int mode, int passes) {
         }
         ties += choice < 0;
         correct += choice == symbol;
-        actual += winners.size();
-        predicted += std::accumulate(forecast.begin(), forecast.end(), 0);
-        for (int j : winners) hits += forecast[j];
-        const auto& b = layer.burst_columns_time();
-        bursts += std::count(b.begin(), b.end(), layer.timestep());
+        if (pos) {
+          actual += winners.size();
+          predicted += std::accumulate(forecast.begin(), forecast.end(), 0);
+          for (int j : winners) hits += forecast[j];
+          bursts += std::count(history.begin(), history.end(), layer.timestep());
+        }
       }
       const auto& times = layer.predict_cells_time();
       for (int i = 0; i < n; ++i) {
@@ -88,7 +97,7 @@ void run(int n, int bits, int w, int count, int seed, int mode, int passes) {
   const double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now()-start).count();
   std::cout << n << ' ' << bits << ' ' << w << ' ' << count << ' ' << seed << ' ' << mode
             << ' ' << hits << ' ' << predicted << ' ' << actual << ' ' << bursts << ' '
-            << correct << ' ' << scored << ' ' << ties << ' ' << layer.timestep() << ' ' << seconds << std::endl;
+            << correct << ' ' << scored << ' ' << ties << ' ' << layer.timestep() << ' ' << seconds << recognition << std::endl;
 }
 int main(int argc, char** argv) {
   bool quick = false, all = false;

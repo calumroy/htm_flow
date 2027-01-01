@@ -17,8 +17,9 @@ cmake --build build --target htm_generated_stream
 ```
 
 Each row gives columns, winners, patterns, seed, distal pooling (0 or 1),
-hits, predictions, actual winners and bursts. Sum the last four counts
-before calculating rates. A hit is a predicted column that wins on the
+hits, predictions, actual winners and bursts. The next seven counts use the
+[recognition format](SEQUENCE_LEARNING.md). Exclude the first input
+of each shuffled pattern from transition scores. A hit is a predicted column that wins on the
 next step. Count each column once. A correct later prediction can count
 as a next-step error.
 
@@ -29,6 +30,10 @@ each pass. Only the test generator knows the boundaries. Learning stays on
 during the five scoring passes. These tests measure learning on fresh
 streams and recall of trained transitions. They do not test prediction of
 unseen transitions.
+
+The historical tables below use all winners and include boundaries.
+Those rates cannot be converted to new-feature scores from totals alone.
+Use the two-layer suite to test forecasts from higher-layer active cells.
 
 ## Results after 20 passes
 

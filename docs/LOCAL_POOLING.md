@@ -13,6 +13,10 @@ It adds no history buffer, serial scan, pattern boundary or tuning option.
 It applies with distinct sequence targets. The older mode retains its
 previous treatment of losing predictions.
 
+A second goal is to read the learnt sequence from the active cells in
+layer 2 before its continuation. See the [paired comparison](POOL_VALIDATION.md)
+and [new feature metrics](SEQUENCE_LEARNING.md).
+
 ## How to check stability
 
 Build and run the two-layer diagnostic from the engine root.
@@ -37,11 +41,12 @@ columns have a unique positive maximum overlap with the right reference.
 A repeated column can also result from input overlap without pooling.
 Compare the same streams with pooling off.
 
-The last three counts score next-step predictions throughout the stream.
+Hits, predictions and winners measure coverage inside sequences. The
+seven appended counts follow the [recognition format](SEQUENCE_LEARNING.md).
 They do not measure whether the whole next pool was forecast. The chat
 tests score that separately.
 
-## Generated binary streams
+## Historical results using all winners and including boundaries
 
 | Upper layer | Empty pools | Correct pools | Precision | Recall |
 |---|---:|---:|---:|---:|

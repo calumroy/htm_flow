@@ -1,10 +1,46 @@
 # Why sequence predictions fail after training
 
-The first change worth testing is how a column learns when it wins twice in a row.
-The next is how cells keep different histories through a shared sequence.
-Neither proposal has been applied to the learner.
+## Recognition and reconstruction
 
-## What we measured
+Suppose ABC is followed by BCD and the forecast is D. The network predicted
+one of one new features. Coverage of the entire next set is one of three.
+It could recognise the transition without a burst while still lacking
+information about which features will disappear. Preserve the existing
+cell state for continued activity. A continued burst remains visible.
+
+For each step, compare the prior forecast with the new winners. Entry
+recall is the fraction of new winners predicted. Entry precision divides
+those hits by those hits plus **all** predicted columns that failed to win,
+including a forecast of A in the example. Correct forecasts of continuing
+features earn no new credit. Sum counts before dividing. A zero denominator
+gives no evidence. Separately report transitions with no burst anywhere.
+These scores measure columns. A correct column can still select the wrong cell.
+
+The four C++ stream diagnostics append seven counts in order.
+
+```text
+added found false_alarms new_bursts continued_bursts transitions burst_free
+```
+
+The [rescored traces](results/entries.txt) use the original training runs.
+Entry precision and recall exclude transitions between shuffled sequences.
+
+| Shared inputs | L1 precision | L1 recall | L2 precision | L2 recall | L2 steps without bursts |
+|---|---:|---:|---:|---:|---:|
+| 0 | 95.73% | 99.73% | 80.17% | 93.44% | 87.05% |
+| 1 | 95.33% | 98.83% | 89.21% | 96.50% | 93.04% |
+| 3 | 87.97% | 97.48% | 80.91% | 94.81% | 81.79% |
+| 5 | 90.80% | 96.70% | 79.25% | 88.52% | 75.18% |
+
+On the new scores, three of sixteen seed and layer comparisons exceeded
+a three percentage point range late in training. Both layers varied with
+three shared inputs and layer 2 varied with five, all for seed 6301.
+
+The longer term goal is to recognise sequences and anticipate their
+continuations from upper-layer active cells alone. Test that separately
+from one-step predictive states. See [pool validation](POOL_VALIDATION.md).
+
+## Original coverage of all winners
 
 The [window and position results](results/sequence.txt) are from engine eeee382.
 Both layers ran the production Taskflow network, including spatial overlap,
@@ -42,7 +78,7 @@ three percentage point range as a descriptive check after the runs, 14 of
 in layer 1 (3.75 points) and five in layer 2 (3.93 points). Treat those
 results as provisional. This check cannot establish convergence.
 
-## Where the misses occur
+## Where full coverage falls short
 
 With zero shared tokens, layer 1 chose the same winning columns as on
 the previous pass throughout scoring. It predicted 8,417 of 8,440 newly
@@ -94,28 +130,34 @@ Layer 2 would recover 319 and add 3,607 false predictions. Of its existing
 1,887 false predictions, 1,058 already had seven or eight matches.
 These counts exclude any effect on later learning.
 
-## Experiments in priority order
+## Context loss at a fork
 
-1. Let a continuing column select and reinforce a transition using the
-   previous learning cells. Compare its forecast before the input arrives.
-   Keep the usual limits on synapses and segments. Repeated activity could
-   reinforce persistence too strongly. Simply predicting all previous winners
-   would add 8,340 false predictions in layer 1 on the zero shared case.
-2. When a segment predicts incompatible outcomes repeatedly, track which
-   presynaptic cells distinguish successes from errors. Preserve the old
-   transition and allocate a separate cell for a reliably different history.
-   If histories have already merged, track the error back to where they
-   were still distinct. This needs bounded local history and uses more memory.
-   Splitting on noise would waste cells and damage genuinely ambiguous paths.
-3. Compare the current layer 2 input with a sparse version that passes only
-   selected cells during bursts. This may reduce changes after an unexpected
-   predecessor. It could also hide uncertainty and propagate a wrong choice.
+With five shared inputs, layer 1 predicted 1,007 of 1,260 new winners
+at the fork. It also predicted 721 columns that lost. Layer 2 predicted
+680 of 1,124 new winners and added 650 false forecasts. This is a
+recognition problem even when continued activity costs nothing.
 
-Test one change at a time. Repeat across fresh seeds, input densities, sequence
-lengths, repetitions, ambiguous branches and network sizes. Measure false
-predictions, recall, segment use and step time. Check old paths again after
-learning new ones. Then compare layer 2 pooling on and off with layer 1 pooling
-off, including prediction at pool changes. This run establishes no pooling benefit.
+## Controlled context collision
+
+Run `htm_context_fork` to isolate a single cause. This calculator test
+preloads return connections from either ending to the prefix cells.
+It leaves the shared input and its endings untrained. The two prefixes
+differ by one feature. After 50 passes on the original path, teach both
+paths in shuffled order through pass 200. Score the next 20 passes. A
+control gives both prefixes the same ending. No reset or label reaches
+the learner.
+
+With width three, the first path teaches a segment to recognise ABC.
+XBC still supplies two connections, enough for that segment to fire.
+If the same cells represent the shared input, the ending segments see
+the same evidence for both paths. In the [baseline](results/context_fork.txt),
+the network predicted every correct ending feature and every competing
+ending feature. The control produced no competing forecasts. All three
+widths reproduce the failure. The diagnostic returns a failure until
+both paths retain the expected ending without also forecasting its rival.
+
+This is a controlled mechanism test. Its seeded prefix connections and
+direct column inputs cannot establish a benefit in a complete network.
 
 ## Reproduce
 
@@ -125,7 +167,7 @@ engine root. The trace program exits on a prediction replay mismatch.
 ```sh
 set -e
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
-cmake --build build --target htm_sequence_trace
+cmake --build build --target htm_sequence_trace htm_context_fork
 mkdir -p traces
 for seed in 6301 9221; do
   for n in 0 1 3 5; do
@@ -136,4 +178,29 @@ for mode in disjoint sparse fixed; do
   ./build/htm_sequence_trace 0 6301 200 "$mode" > "traces/${mode}0"
 done
 python3 tools/diagnostics/sequence_scores.py traces
+./build/htm_context_fork
 ```
+
+## What failed in the full network
+
+These comparisons use both seeds, five shared inputs, 200 training passes
+and 20 online scoring passes. The first two columns count forecasts at the
+fork that belonged to the competing path. They include false forecasts
+only. Smaller counts can also reflect fewer forecasts overall.
+
+| Rule | Layer 1 wrong path | Layer 2 wrong path | Layer 2 entry precision | Layer 2 entry recall |
+|---|---:|---:|---:|---:|
+| Baseline | 705 | 409 | 79.25% | 88.52% |
+| Prefer strongest predicted cell | 705 | 499 | 74.96% | 85.69% |
+| Split on a changed presynaptic cell | 767 | 569 | 79.54% | 85.58% |
+| Remember failed context and allow unused segments on occupied cells | 626 | 862 | 78.28% | 89.25% |
+| Require stronger synapses and an unused cell | 705 | 377 | 77.99% | 89.95% |
+| Reject fallback reuse on any conflicting presynaptic cell | 394 | 495 | 51.64% | 37.31% |
+
+The stronger-synapse trial remembered the previous learning set of a
+source cell implicated in an incorrect forecast. A recurring partial
+match could claim an unused cell. At the layer 2 fork, hits rose from
+680/1,124 to 781/1,122 and false predictions fell from 650 to 586.
+Whole-stream precision fell and the layer 1 fork stayed unchanged.
+None of these results justify replacing the default rule. A full set of
+prior cells per source also scales poorly as the number of winners grows.

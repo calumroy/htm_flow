@@ -1,3 +1,4 @@
+#include "recognition.hpp"
 // Measure repeated winners on both layers without sending boundaries to HTM.
 #include <htm_flow/htm_region.hpp>
 #include <algorithm>
@@ -60,18 +61,25 @@ void run(int size, int seed, bool pool) {
   for (auto& r : refs) r.resize(order.size());
   int empty[2]{}, correct[2]{}, predicted = 0, hits = 0, actual = 0;
   Bits forecast(size);
+  Recognition recognition(size);
   for (int pass = 1; pass <= 35; ++pass) {
     std::shuffle(order.begin(), order.end(), rng);
     for (int id : order) {
       Bits counts[2] = {Bits(size), Bits(size)};
-      for (int token : sequences[id]) {
+      for (int pos = 0; pos < int(sequences[id].size()); ++pos) {
+        const int token = sequences[id][pos];
         network.set_input(inputs[token]);
         network.step();
         if (pass < 30) continue;
         for (int i : {0, 1})
           for (int col : network.layer(i).active_column_indices()) ++counts[i][col];
         const auto& upper = network.layer(1);
-        if (pass > 30) {
+        const auto& history = upper.burst_columns_time();
+        recognition.observe(upper.active_column_indices(), std::accumulate(forecast.begin(), forecast.end(), 0),
+            [&](int col) { return forecast[col]; },
+            [&](int col) { return history[2*col] == upper.timestep() || history[2*col+1] == upper.timestep(); },
+            pass > 30 && pos);
+        if (pass > 30 && pos) {
           predicted += std::accumulate(forecast.begin(), forecast.end(), 0);
           for (int col : upper.active_column_indices()) { hits += forecast[col]; ++actual; }
         }
@@ -91,7 +99,7 @@ void run(int size, int seed, bool pool) {
   }
   std::cout << size << ' ' << seed << ' ' << pool << ' ' << empty[0] << ' ' << correct[0]
             << ' ' << empty[1] << ' ' << correct[1] << ' ' << hits << ' ' << predicted
-            << ' ' << actual << std::endl;
+            << ' ' << actual << recognition << std::endl;
 }
 
 int main() {

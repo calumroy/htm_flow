@@ -7,8 +7,10 @@ and predict what comes next.
    input. Similar inputs should share some winners.
 2. **Remember context.** The same input can mean different things after
    different events. Use different cells in a column to tell those cases apart.
-3. **Predict before the input arrives.** A prediction must come from an active
-   distal segment. Judge it against the next input.
+3. **Predict before the input arrives.** A cell enters the predictive
+   state through an active distal segment. Score the forecast before
+   observing the next input. A separate sequence forecast can use only
+   the higher layer's current active cells.
 4. **Keep surprises visible.** Burst when a newly winning column has no valid
    prediction. Familiar transitions should rarely burst.
 5. **Pool related inputs.** Some columns should keep winning across several
@@ -52,6 +54,25 @@ and predict what comes next.
     cannot express the choice. Explain its units and test its effect
     across different network sizes. Keep rejected switches out of the
     normal configuration.
+
+16. **Distinguish recognition from reconstruction.** A feature may persist
+    with the same cell. Its continued presence earns no new prediction
+    credit and its unpredicted continuation incurs no recognition miss.
+    Score newly appearing features, all false forecasts, new bursts and
+    continued bursts. Report exact next-state reconstruction separately
+    when needed. A silent predictor or a static pool cannot pass by default.
+17. **Test what the active cells represent.** Aim to recognise a sequence
+    and anticipate its continuation from higher-layer active cells alone.
+    Freeze the reference patterns before scoring. Read the current cells
+    before the continuation begins. Score recognition of the current pool,
+    prediction of the next pool and subsequent confirmation independently.
+    Compare with predictive cells and with pooling off. Check shared inputs
+    with different histories and genuinely ambiguous continuations.
+18. **Preserve useful history.** Distinguish evidence for a feature from
+    evidence for a particular history. Check competing continuations at
+    the point they diverge. A correct forecast of both alternatives can
+    hide a lost distinction. Test retention of the old path after teaching
+    a new one. Avoid splitting a context on a single surprise.
 
 ## How to judge a change
 

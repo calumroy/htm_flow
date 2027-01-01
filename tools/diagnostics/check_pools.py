@@ -29,7 +29,18 @@ def parse(text):
         if len(fields) != len(values) or tuple(values[:10]) in cases:
             raise ValueError("Malformed or duplicate case")
         row = dict(zip(fields, values))
-        if (row["trials"] != row["patterns"] * 5 or row["words"] != row["trials"] * row["length"]
+        if "added" not in row:
+            raise ValueError("Legacy results lack entry counts. Rerun htm_pool_suite.")
+        if (row["added"] + row["retained"] != row["actual"]
+                or row["found"] > min(row["added"], row["hits"])
+                or row["hits"] - row["found"] > row["retained"]
+                or row["false_alarms"] != row["predicted"] - row["hits"]
+                or row["new_bursts"] + row["continued_bursts"] != row["bursts"]
+                or row["new_bursts"] > row["added"] or row["continued_bursts"] > row["retained"]
+                or row["burst_free"] > row["transitions"]
+                or row["transitions"] != row["words"] - row["trials"]
+                or not row["active_joint"] <= row["active_forecast"] <= row["trials"]
+                or row["trials"] != row["patterns"] * 5 or row["words"] != row["trials"] * row["length"]
                 or min(values) < 0 or row["actual"] != row["within"]
                 or row["hits"] > min(row["actual"], row["predicted"])
                 or row["joint"] > min(row["recognised"], row["forecast"])
@@ -47,16 +58,20 @@ def ratio(row, num, den):
 
 
 def failures(on, off):
+    opportunities = on["found"] + on["false_alarms"]
     tests = {
         "sensory control": on["spatial"] == off["spatial"],
         "spatial recall": ratio(on, "spatial", "words") >= .9,
-        "next precision": ratio(on, "hits", "predicted") >= .8,
-        "next recall": ratio(on, "hits", "actual") >= .8,
+        "entry precision": opportunities > 0 and on["found"] / opportunities >= .8,
+        "entry recall": ratio(on, "found", "added") >= .8,
+        "entry bursts": ratio(on, "new_bursts", "added") <= .1,
         "bursts": ratio(on, "bursts", "actual") <= .1,
         "retention": ratio(on, "retained", "within") > max(
             ratio(off, "retained", "within"), ratio(on, "across", "boundaries")),
         "pool recognition": ratio(on, "recognised", "trials") >= .9,
         "joint forecast": ratio(on, "joint", "trials") >= .8,
+        "active cell forecast": ratio(on, "active_joint", "trials") >= .8,
+        "active cell control": on["active_joint"] >= off["active_joint"],
         "pool control": on["joint"] >= off["joint"] and on["recognised"] >= off["recognised"],
     }
     return [key for key, passed in tests.items() if not passed]
