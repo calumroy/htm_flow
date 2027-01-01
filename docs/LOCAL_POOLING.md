@@ -54,3 +54,30 @@ upper recognition fell from 35/60 to 28/60. With 256 it fell from 43/60
 to 35/60. The new rule can link an unrelated successor after a genuine
 win. The results show that more repeated winners do not guarantee better
 separation. This is a regression on generated data.
+
+## Repeated evidence experiment
+
+This branch changes successor credit for distinct sequence targets. When
+a predicted cell becomes newly active and the column loses on the next
+step, save the active proximal input indices. The next time that same
+cell earns successor credit, strengthen only indices shared with its
+previous sample. Replace the sample with the current one. Two cells in
+the same column can support the same input only once per step.
+
+This tests repeated confirmation of the source cell and recurrence of
+successor features. It does not require the source to predict the whole
+successor correctly. Common features can still link unrelated inputs.
+Existing spatial learning and current winner reinforcement are unchanged.
+
+The update runs inside the per-column Taskflow job. Each cell keeps one
+sparse list bounded by the size of its receptive field. With C cells in
+a column, W potential inputs and K matching indices across eligible cells,
+worst-case work per eligible column is O(CW + K log K), with O(CW) memory.
+No setting controls the history length.
+
+On three local 470-step quick runs per version, median times were 0.61 s
+before and 0.63 s after. Peak resident memory ranged from 3468 to 3740 KiB
+before and 3476 to 3712 KiB after. Other tests ran concurrently. These
+small measurements do not establish performance at scale.
+
+See [paired results](POOL_VALIDATION.md). Keep this change experimental.

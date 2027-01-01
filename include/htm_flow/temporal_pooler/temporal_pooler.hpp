@@ -40,7 +40,7 @@ public:
     // stronger. It cannot add a new input to the column because it only fires
     // for columns that already won.
     float active_predict_proximal_scale = 0.25f;
-    // Scale the next input update for a newly active, correctly
+    // Scale recurring successor inputs for a newly active, correctly
     // predicted cell. Legacy mode instead uses losing predictions.
     float prev_predict_proximal_scale = 0.0f;
     // The value by which distal (cell) synapse permanence values are incremented for active synapses.
@@ -143,7 +143,7 @@ public:
   //
   // a. Strengthen a current confirmed winner once per column.
   // b. With distinct targets, a new confirmed winner can learn the
-  //    following input if it loses inhibition. Continued wins and bursts
+  //    recurring inputs on the following step if it loses inhibition. Continued wins and bursts
   //    do not renew eligibility. Legacy mode reinforces losing predictions
   //    at half strength unless a new confirmed win preceded them.
   //
@@ -291,6 +291,12 @@ private:
 
   std::vector<std::pair<int, int>> previous_confirmed_;
   std::vector<int> last_new_predicted_win_;
+  // A cell remembers only the active inputs following its last confirmed entry.
+  struct Successor {
+    int entry = -1;
+    std::vector<int> inputs;
+  };
+  std::vector<Successor> successors_;
   Config cfg_;
 
   // GUI diagnostic only. Remove this with last_distal_update_time().

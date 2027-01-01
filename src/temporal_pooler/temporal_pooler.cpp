@@ -24,6 +24,7 @@ TemporalPoolerCalculator::TemporalPoolerCalculator(const Config& cfg) : cfg_(cfg
   const int num_cells = cfg_.num_columns * cfg_.cells_per_column;
   last_distal_update_time_.assign(
       num_cells * cfg_.max_segments_per_cell, -1);
+  if (cfg_.unique_sequence_targets) successors_.resize(num_cells);
   last_new_predicted_win_.assign(cfg_.num_columns, -1);
   last_active_predict_support_by_column_.assign(cfg_.num_columns, 0);
 
@@ -86,9 +87,29 @@ TemporalPoolerCalculator::ProximalUpdateStats TemporalPoolerCalculator::update_p
     // win both inputs. Never extend the trace through continued wins.
     const bool entrant = support_time > 1 && last_new_predicted_win_[col] == support_time - 1;
     float total_strength = support > 0 ? cfg_.active_predict_proximal_scale : 0.0f;
+    std::vector<int> recurring;
     if (can_check_prev_predict && !active_now) {
       if (cfg_.unique_sequence_targets) {
-        if (entrant) total_strength += cfg_.prev_predict_proximal_scale;
+        if (!entrant || cfg_.prev_predict_proximal_scale <= 0) return;
+        const auto base = static_cast<std::size_t>(col) * cfg_.num_pot_synapses;
+        // A prediction confirmed at t-1 supplies one observation of its
+        // successor at t. Compare only with that same cell's last sample.
+        for (int cell = 0; cell < cfg_.cells_per_column; ++cell) {
+          auto& trace = successors_[idx_cell_flat(col, cell)];
+          if (trace.entry != support_time - 1) continue;
+          trace.entry = -1;
+          for (int syn : trace.inputs)
+            if (col_pot_inputs01[base + syn]) recurring.push_back(syn);
+          trace.inputs.clear();
+          for (int syn = 0; syn < cfg_.num_pot_synapses; ++syn)
+            if (col_pot_inputs01[base + syn]) trace.inputs.push_back(syn);
+        }
+        if (recurring.empty()) return;
+        // A proximal synapse belongs to the column. Give credit once even
+        // when more than one cell supplied the same evidence.
+        std::sort(recurring.begin(), recurring.end());
+        recurring.erase(std::unique(recurring.begin(), recurring.end()), recurring.end());
+        total_strength += cfg_.prev_predict_proximal_scale;
       } else if (column_has_temporal_support(*predict_cells_time, col, support_time - 1)) {
         total_strength += cfg_.prev_predict_proximal_scale * (entrant ? 1.0f : 0.5f);
       }
@@ -102,13 +123,8 @@ TemporalPoolerCalculator::ProximalUpdateStats TemporalPoolerCalculator::update_p
     auto& local = per_column_stats[static_cast<std::size_t>(col)];
     local.reinforced_columns = 1;
 
-    // Only strengthen inputs that are active now; no temporary overlap bonus or
-    // global correction is introduced.
-    for (int syn = 0; syn < cfg_.num_pot_synapses; ++syn) {
-      const std::size_t idx = base + static_cast<std::size_t>(syn);
-      if (col_pot_inputs01[idx] != 1) {
-        continue;
-      }
+    const auto reinforce = [&](int syn) {
+      const auto idx = base + syn;
       ++local.reinforced_inputs;
       const bool was_connected = col_syn_perm[idx] > threshold;
       const float p = col_syn_perm[idx] + inc;
@@ -118,6 +134,12 @@ TemporalPoolerCalculator::ProximalUpdateStats TemporalPoolerCalculator::update_p
       }
       local.permanence_delta += after - col_syn_perm[idx];
       col_syn_perm[idx] = after;
+    };
+    if (!recurring.empty()) {
+      for (int syn : recurring) reinforce(syn);
+    } else {
+      for (int syn = 0; syn < cfg_.num_pot_synapses; ++syn)
+        if (col_pot_inputs01[base + syn] == 1) reinforce(syn);
     }
   }).name("temporal_pooler_update_proximal_for_each_column");
 
@@ -611,6 +633,7 @@ void TemporalPoolerCalculator::update_distal(int time_step,
     last_active_predict_support_by_column_[col] |= cell_support[flat];
     if (!check_cell_time(active_cells_time, col, flat % cfg_.cells_per_column, time_step - 1)) {
       last_new_predicted_win_[col] = time_step;
+      if (cfg_.unique_sequence_targets) successors_[flat].entry = time_step;
     }
   }
   last_active_predict_support_time_ = time_step;

@@ -738,9 +738,59 @@ TEST(TemporalPooler, OnlyNewConfirmedWinnersLearnTheNextInputOnce) {
     for (int t : {3, 4}) {
       tp.update_distal(t, {}, times, predictions, times, slots, bursts, distal);
       auto stats = tp.update_proximal(t, patch, perm, &winners, &predictions);
-      EXPECT_EQ(stats.reinforced_inputs, t == 3 ? 1 : 0);
+      EXPECT_EQ(stats.reinforced_inputs, 0);
+      EXPECT_FLOAT_EQ(perm[0], 0.0f);
+    }
+    // Repeat the confirmed entry. A new bit on the second occurrence
+    // is still unproven. Replaying the same step must not double credit.
+    times[0] = times[2] = times[4] = 5;
+    times[3] = 4;
+    predictions[0] = predictions[2] = predictions[4] = 4;
+    predictions[6] = 5;
+    bursts[4] = 5;
+    tp.update_distal(5, {{0,0}, {1,0}, {2,0}}, times, predictions, times, slots, bursts, distal);
+    patch[1] = 1;
+    tp.update_distal(6, {}, times, predictions, times, slots, bursts, distal);
+    for (int expected : {1, 0}) {
+      auto stats = tp.update_proximal(6, patch, perm, &winners, &predictions);
+      EXPECT_EQ(stats.reinforced_inputs, expected);
       EXPECT_FLOAT_EQ(perm[0], .04f);
       EXPECT_EQ(std::count(perm.begin(), perm.end(), 0.0f), columns * 2 - 1);
     }
   }
+}
+
+TEST(TemporalPooler, EvidenceIsLocalToCellAndInput) {
+  TemporalPoolerCalculator::Config cfg{2, 2, 1, 4, 3};
+  cfg.unique_sequence_targets = true;
+  cfg.spatial_permanence_inc = .1f;
+  cfg.prev_predict_proximal_scale = 1;
+  cfg.seq_permanence_inc = .1f;
+  TemporalPoolerCalculator tp(cfg);
+  std::vector<DistalSynapse> distal(16);
+  std::vector<int> slots(4, -1), bursts(4, -1);
+  std::vector<uint8_t> winners{0, 1};
+  std::vector<float> perm(6);
+  int t = 2;
+  auto show = [&](std::vector<int> cells, int bit) {
+    std::vector<int> active(8, -1), predicted(8, -1), patch(6);
+    std::vector<std::pair<int,int>> learned;
+    for (int cell : cells) {
+      active[2*cell] = t;
+      predicted[2*cell] = t-1;
+      learned.emplace_back(0, cell);
+    }
+    tp.update_distal(t, learned, active, predicted, active, slots, bursts, distal);
+    tp.update_distal(t+1, {}, active, predicted, active, slots, bursts, distal);
+    patch[bit] = 1;
+    t += 2;
+    return tp.update_proximal(t-1, patch, perm, &winners, &predicted).reinforced_inputs;
+  };
+  EXPECT_EQ(show({0}, 0), 0);
+  EXPECT_EQ(show({1}, 0), 0);
+  EXPECT_EQ(show({0}, 1), 0);
+  EXPECT_EQ(show({0}, 0), 0);
+  EXPECT_EQ(show({0,1}, 0), 1);
+  EXPECT_FLOAT_EQ(perm[0], .1f);
+  EXPECT_FLOAT_EQ(perm[1], 0);
 }
