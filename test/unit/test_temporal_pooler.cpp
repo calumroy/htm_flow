@@ -712,3 +712,35 @@ TEST(TemporalPooler, proximal_update_prev_prediction_does_not_apply_to_winning_c
   EXPECT_FLOAT_EQ(f.proximal_perm[4], 0.17f);
 }
 
+
+TEST(TemporalPooler, OnlyNewConfirmedWinnersLearnTheNextInputOnce) {
+  for (int columns : {8, 64}) {
+    TemporalPoolerCalculator::Config cfg{columns, 1, 1, 4, 2};
+    cfg.unique_sequence_targets = true;
+    cfg.spatial_permanence_inc = 0.08f;
+    cfg.prev_predict_proximal_scale = 0.5f;
+    cfg.seq_permanence_inc = 0.1f;
+    TemporalPoolerCalculator tp(cfg);
+    std::vector<DistalSynapse> distal(columns * 4);
+    std::vector<int> times(columns * 2, -1), predictions = times, bursts = times;
+    std::vector<int> slots(columns, -1), patch(columns * 2);
+    std::vector<uint8_t> winners(columns);
+    std::vector<float> perm(columns * 2);
+    // Columns 0, 1 and 2 were predicted. Only 0 is a new confirmed
+    // winner. Column 1 continued, 2 burst and 3 only predicted.
+    times[0] = times[2] = times[4] = 2;
+    times[3] = 1;
+    predictions[0] = predictions[2] = predictions[4] = 1;
+    predictions[6] = 2;
+    bursts[4] = 2;
+    tp.update_distal(2, {{0,0}, {1,0}, {2,0}}, times, predictions, times, slots, bursts, distal);
+    for (int col = 0; col < columns; ++col) patch[2 * col] = 1;
+    for (int t : {3, 4}) {
+      tp.update_distal(t, {}, times, predictions, times, slots, bursts, distal);
+      auto stats = tp.update_proximal(t, patch, perm, &winners, &predictions);
+      EXPECT_EQ(stats.reinforced_inputs, t == 3 ? 1 : 0);
+      EXPECT_FLOAT_EQ(perm[0], .04f);
+      EXPECT_EQ(std::count(perm.begin(), perm.end(), 0.0f), columns * 2 - 1);
+    }
+  }
+}

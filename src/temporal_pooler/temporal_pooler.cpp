@@ -42,18 +42,8 @@ int TemporalPoolerCalculator::last_distal_update_time(
 }
 
 
-// Increase proximal permanence for columns supported by distal temporal pooling.
-//
-// There are two additive sources:
-// - Current active-predict support from update_distal(support_time). This
-//   reinforces columns that were predicted and became active.
-// - If col_active01, predict_cells_time, and active_segs_time are provided, a
-//   column that is not active now is reinforced when it was segment-backed
-//   predictive at support_time - 1. This teaches the column the current input
-//   so it can win for it later without bursting.
-//
-// Those optional arguments are required for the second source because they identify
-// which columns are active now and which predictions had active segment evidence.
+// Each column learns from its own confirmed wins. The legacy mode
+// keeps its earlier prediction-based credit for compatibility.
 TemporalPoolerCalculator::ProximalUpdateStats TemporalPoolerCalculator::update_proximal(
     int support_time,
     const std::vector<int>& col_pot_inputs01,
@@ -91,24 +81,18 @@ TemporalPoolerCalculator::ProximalUpdateStats TemporalPoolerCalculator::update_p
     const bool active_now = can_check_prev_predict &&
                             ((*col_active01)[static_cast<std::size_t>(col)] == 1);
 
-    // The column was predicted for this timestep (a cell was predictive at
-    // t-1) but lost inhibition. Learn the current input so the column can win
-    // for it later. ActiveCellsCalculator looks for the same t-1 prediction
-    // when the column later wins, so that win does not burst in this context.
-    // Prediction at t is not used here: it forecasts t+1, not the current input.
-    const bool prev_predict_lost =
-        can_check_prev_predict && !active_now &&
-        column_has_temporal_support(*predict_cells_time, col, support_time - 1);
-    // Proximal synapses belong to the column. Once any cell in the column was
-    // correctly predicted and became active, apply one column-level increase.
-    // Do not make the increase depend on the number of matching cells.
-    const float active_predict_strength =
-        support > 0 ? cfg_.active_predict_proximal_scale : 0.0f;
-    const float prev_predict_strength =
-        prev_predict_lost ? cfg_.prev_predict_proximal_scale *
-            (last_new_predicted_win_[col] == support_time - 1 ? 1.0f : 0.5f) : 0.0f;
-    const float total_strength =
-        active_predict_strength + prev_predict_strength;
+    // A new, correctly predicted winner leaves a one-step eligibility
+    // trace. Learn its successor locally, even before the column can
+    // win both inputs. Never extend the trace through continued wins.
+    const bool entrant = support_time > 1 && last_new_predicted_win_[col] == support_time - 1;
+    float total_strength = support > 0 ? cfg_.active_predict_proximal_scale : 0.0f;
+    if (can_check_prev_predict && !active_now) {
+      if (cfg_.unique_sequence_targets) {
+        if (entrant) total_strength += cfg_.prev_predict_proximal_scale;
+      } else if (column_has_temporal_support(*predict_cells_time, col, support_time - 1)) {
+        total_strength += cfg_.prev_predict_proximal_scale * (entrant ? 1.0f : 0.5f);
+      }
+    }
     if (total_strength <= 0.0f) {
       return;
     }

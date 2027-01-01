@@ -40,32 +40,8 @@ public:
     // stronger. It cannot add a new input to the column because it only fires
     // for columns that already won.
     float active_predict_proximal_scale = 0.25f;
-    // Scale proximal TP reinforcement for columns that had a cell predictive
-    // at t-1 but did not win inhibition at t. Give full credit after a
-    // new, correctly predicted activation at t-1 and half credit otherwise.
-    // This is the path that lets one column win across several sequence
-    // positions. ActiveCellsCalculator looks for the same t-1 prediction when
-    // a column becomes active to decide whether it bursts, so when the column
-    // later wins in this context it does not burst.
-    //
-    // Predictive at t-1 implies a segment was active at t-1:
-    // PredictCellsCalculator only marks a cell predictive after stamping one
-    // of its segments at that timestep. The pooler therefore does not check
-    // `active_segs_time` for prediction evidence. It cannot: that tensor holds
-    // one stamp per segment, and by the time the pooler runs at t a segment
-    // that fired at both t-1 and t has had its t-1 stamp overwritten.
-    //
-    // "prev" names the time of the evidence, not a pooling direction. The path
-    // extends a column's input set both forwards and backwards. For a sequence
-    // A, B, C:
-    //   - Forwards: a column wins B. `update_distal` gives it a TP segment
-    //     onto the other cells active for B. Next time B appears the segment
-    //     fires and predicts the column for C. The column loses C and this
-    //     path teaches it C.
-    //   - Backwards: a column wins C. Its sequence segment connects to cells
-    //     for B. Once other columns pool over A and B, some of those cells are
-    //     also active for A, so the segment fires at A and predicts the column
-    //     for B. The column loses B and this path teaches it B.
+    // Scale the next input update for a newly active, correctly
+    // predicted cell. Legacy mode instead uses losing predictions.
     float prev_predict_proximal_scale = 0.0f;
     // The value by which distal (cell) synapse permanence values are incremented for active synapses.
     float seq_permanence_inc = 0.0f;
@@ -165,26 +141,11 @@ public:
   // recorded by `update_distal()`. This is the active proximal-learning path used
   // by HTMLayer.
   //
-  // Proximal permanence can be increased in three cases:
-  //   a. A column has active-predict support from `update_distal(support_time)`.
-  //      Increase active proximal inputs by
-  //      `spatial_permanence_inc * active_predict_proximal_scale`.
-  //      One or more correctly predicted active cells authorize one increase.
-  //      This reinforces columns that were predicted and became active.
-  //   b. If `col_active01` and `predict_cells_time` are provided, a column
-  //      that is not active at `support_time` is reinforced when a cell in it
-  //      was predictive at `support_time - 1`.
-  //      Add `spatial_permanence_inc * prev_predict_proximal_scale`, halved
-  //      unless a correctly predicted cell became newly active at t-1.
-  //      This teaches the column the current input. When the column later wins
-  //      for this input in the same context, ActiveCellsCalculator finds the
-  //      same prediction at t-1 and the column does not burst.
-  //      Case b extends pooling in both directions. See the note on
-  //      `prev_predict_proximal_scale` in Config.
-  //
-  //
-  // Those optional arguments are needed for case b: they tell this function
-  // which columns are active now and which columns were predicted.
+  // a. Strengthen a current confirmed winner once per column.
+  // b. With distinct targets, a new confirmed winner can learn the
+  //    following input if it loses inhibition. Continued wins and bursts
+  //    do not renew eligibility. Legacy mode reinforces losing predictions
+  //    at half strength unless a new confirmed win preceded them.
   //
   // Inputs:
   //   1. support_time
