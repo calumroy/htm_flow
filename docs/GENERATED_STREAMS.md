@@ -1,5 +1,8 @@
 # Direct column prediction on generated streams
 
+For the full input path, use the [full-layer diagnostic](FULL_STREAMS.md).
+The figures below describe commit `9eba48c` before the empty-history fix.
+
 The experimental allocator and persistence rule improved next-step prediction
 on these streams. Most of the gain came from sequence memory. This test
 bypasses encoding, spatial learning, inhibition and proximal pooling.
