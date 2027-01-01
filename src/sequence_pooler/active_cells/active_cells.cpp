@@ -587,6 +587,17 @@ void ActiveCellsCalculator::calculate_active_cells(int time_step,
     active_cols[static_cast<size_t>(c)] = 1;
   }
 
+#ifdef HTM_FLOW_CONTEXT_SPLIT
+  const bool separate = cfg_.use_learning_context && cfg_.unique_sequence_targets;
+#else
+  const bool separate = false;
+#endif
+  if (separate) {
+    split_.observe(cfg_.num_columns, cfg_.cells_per_column, cfg_.max_segments_per_cell,
+                   cfg_.max_synapses_per_segment, cfg_.connect_permanence, active_segs_time,
+                   time_step, active_cols, learn_cells_time_, distal_synapses);
+  }
+
   // Save the previous timestep's learning cells list (used by new_random_prev_learn_synapses
   // to create new synapses connected to cells that were in the learn state one timestep ago).
   // Take a snapshot before parallel tasks write this step's cell timestamps.
@@ -636,6 +647,35 @@ void ActiveCellsCalculator::calculate_active_cells(int time_step,
           bool active_cell_chosen = false;
           bool learning_cell_chosen = false;
 
+          if (separate) {
+            const int base = c * cfg_.cells_per_column;
+            int chosen = -1, spare = -1;
+            for (int cell = 0; cell < cfg_.cells_per_column; ++cell) {
+              bool unused = true;
+              for (int seg = 0; seg < cfg_.max_segments_per_cell; ++seg) {
+                const int slot = idx_cell_seg(c, cell, seg);
+                if (active_segs_time[slot] == time_step - 1) {
+                  chosen = chosen == -1 ? slot : -2;
+                }
+                if (!slot_empty(distal_synapses, slot)) unused = false;
+              }
+              if (unused) spare = base + cell;
+            }
+            if (chosen >= 0 && learn_segs_time_[chosen] >= 0 &&
+                check_cell_predicting(predict_cells_time, c, (chosen - base * cfg_.max_segments_per_cell) / cfg_.max_segments_per_cell, time_step - 1)) {
+              const int original = chosen / cfg_.max_segments_per_cell;
+              const int selected = split_.select(original, chosen, spare, cfg_.cells_per_column, previous_context_, time_step - 1);
+              if (selected != original) {
+                // Keep the cell that predicted this winner active. Only the
+                // alternate supplies context for the next prediction.
+                set_active_cell(c, original - base, time_step);
+                set_active_cell(c, selected - base, time_step);
+                set_learn_cell(c, selected - base, time_step);
+                return;
+              }
+            }
+          }
+
           // Check if any cell was predicting it would become active on the previous timestep.
           // If a cell was predictive at (t-1) AND has a sequence segment active at (t-1),
           // then that segment was predicting the cell would be active now — activate it
@@ -669,6 +709,7 @@ void ActiveCellsCalculator::calculate_active_cells(int time_step,
             // If false, a new segment should be created (overwrite the least-used segment).
             const auto [cell, seg, match_found] =
                 get_best_matching_cell(distal_synapses, active_segs_time, c, time_step);
+            if (separate && !match_found) split_.forget(c * cfg_.cells_per_column + cell);
             set_learn_cell(c, cell, time_step);
 
             const int flat = c * cfg_.cells_per_column + cell;
@@ -722,6 +763,76 @@ void ActiveCellsCalculator::calculate_active_cells(int time_step,
 
   // Save the previous active columns array (Python: self.prevActiveCols = activeColumns).
   prev_active_cols_ = active_cols;
+}
+
+// Each previous learning cell gets one outgoing prediction as a witness.
+// Compare the inputs to its incoming segment on success and failure of
+// that same prediction. Ignore unrelated failures elsewhere in the layer.
+void ContextSplit::observe(int columns, int cells, int segments, int width, float threshold,
+                           const std::vector<int>& fired, int time,
+                           const std::vector<unsigned char>& winners,
+                           const std::vector<int>& learning, const std::vector<DistalSynapse>& synapses) {
+  if (evidence_.empty()) {
+    evidence_.resize(columns * cells);
+    previous_.assign(columns * cells, -1);
+    return;
+  }
+  const auto active = [&](int flat, int t) {
+    return learning[2 * flat] == t || learning[2 * flat + 1] == t;
+  };
+  for (size_t slot = 0; slot < fired.size(); ++slot) {
+    if (fired[slot] != time - 1) continue;
+    const int outcome = slot / segments / cells;
+    for (int j = 0; j < width; ++j) {
+      const auto& syn = synapses[slot * width + j];
+      if (syn.perm <= threshold) continue;
+      const int flat = syn.target_col * cells + syn.target_cell;
+      const int source = previous_[flat];
+      if (source < 0 || !active(flat, time - 1)) continue;
+      auto& e = evidence_[flat];
+      if (e.segment != source) continue;
+      if (e.witness < 0 && winners[outcome]) e.witness = outcome;
+      if (e.witness != outcome) continue;
+      auto& sample = winners[outcome] ? e.positive : e.negative;
+      sample.clear();
+      for (int k = 0; k < width; ++k) {
+        const auto& target = synapses[size_t(source) * width + k];
+        const int id = target.target_col * cells + target.target_cell;
+        if (target.perm > threshold && active(id, time - 2)) sample.push_back(id);
+      }
+      previous_[flat] = -1;
+    }
+  }
+  std::fill(previous_.begin(), previous_.end(), -1);
+}
+
+void ContextSplit::forget(int flat) {
+  evidence_[flat] = {};
+}
+
+int ContextSplit::select(int flat, int segment, int spare, int cells, const std::vector<int>& context, int time) {
+  auto& e = evidence_[flat];
+  if (e.segment != segment) {
+    e = {};
+    e.segment = segment;
+  }
+  previous_[flat] = segment;
+  if (spare < 0 || e.positive.empty() || e.negative.empty()) return flat;
+  const auto matches = [&](const std::vector<int>& sample) {
+    return std::count_if(sample.begin(), sample.end(), [&](int id) {
+      return context[2 * id] == time || context[2 * id + 1] == time;
+    });
+  };
+  // Compare coverage of each sample. A missing success cue can also
+  // distinguish contexts. Ties and zero support keep the original.
+  const auto miss = matches(e.negative);
+  if (miss == 0 || miss * e.positive.size() <= matches(e.positive) * e.negative.size()) return flat;
+  // Each Taskflow job owns one column. Never reuse a sibling's alternate.
+  const int base = flat / cells * cells;
+  for (int j = base; j < base + cells; ++j)
+    if (j != flat && evidence_[j].alternate == spare) return flat;
+  if (e.alternate < 0) e.alternate = spare;
+  return e.alternate == spare ? spare : flat;
 }
 
 } // namespace sequence_pooler

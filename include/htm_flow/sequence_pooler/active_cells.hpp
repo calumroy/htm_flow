@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstdint>
+#include <htm_flow/sequence_pooler/context_split.hpp>
 #include <utility>
 #include <vector>
 #include <taskflow/taskflow.hpp>
@@ -346,6 +347,7 @@ private:
   std::vector<std::pair<int, int>> current_learn_cells_list_;
   std::vector<std::pair<int, int>> prev_learn_cells_list_;
   std::vector<int> previous_context_;
+  ContextSplit split_;
   // Last timestep each segment was selected as a learning target.
   std::vector<int> learn_segs_time_;
 
