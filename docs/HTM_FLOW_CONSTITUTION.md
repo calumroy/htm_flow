@@ -30,6 +30,28 @@ and predict what comes next.
     sparsity, the number of winners, segment width or available memory.
     Justify fixed limits. Check whether the same relative evidence leads
     to the same decision when the network grows.
+11. **Keep credit local.** State which cell or segment predicted, what
+    confirmed it and which synapses may change. A prediction that lost,
+    a burst or a continued win cannot supply a fresh confirmation.
+    Test whether unrelated successors receive credit.
+12. **Bound the cost of learning.** State the worst-case work and memory
+    per step in terms of cells, active inputs and segment capacity. Keep
+    stored evidence bounded as the stream grows. Test parallel updates
+    for duplicate credit and dependence on worker order.
+13. **Measure selectivity.** Compare retention within related patterns
+    with retention across unrelated transitions and with pooling off.
+    Measure the fraction of winners that burst. A nonempty pool alone
+    cannot establish that the layer learned a sequence.
+14. **Test the whole transition.** Freeze reference pools before scoring.
+    Record the forecast before the first input of the next pool. Count
+    empty references, ties, abstentions and wrong forecasts in the total.
+    Also count trials where both pools were recognised and the forecast
+    was correct. Report results by seed and input type before averaging.
+15. **Keep configuration portable.** Derive dimensions from the connected
+    layers where possible. Add a setting only when an existing property
+    cannot express the choice. Explain its units and test its effect
+    across different network sizes. Keep rejected switches out of the
+    normal configuration.
 
 ## How to judge a change
 
