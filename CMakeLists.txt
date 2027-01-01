@@ -114,10 +114,6 @@ add_library(htm_flow_core STATIC
 )
 
 target_compile_features(htm_flow_core PUBLIC cxx_std_17)
-option(HTM_FLOW_CONTEXT_SPLIT "Experiment with error-driven context separation" OFF)
-if(HTM_FLOW_CONTEXT_SPLIT)
-  target_compile_definitions(htm_flow_core PUBLIC HTM_FLOW_CONTEXT_SPLIT)
-endif()
 add_executable(htm_generated_stream EXCLUDE_FROM_ALL tools/diagnostics/generated_stream.cpp)
 target_link_libraries(htm_generated_stream PRIVATE htm_flow_core)
 add_executable(htm_full_stream EXCLUDE_FROM_ALL tools/diagnostics/full_stream.cpp)
