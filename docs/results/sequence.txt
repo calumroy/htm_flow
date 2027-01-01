@@ -1,0 +1,159 @@
+shared layer window precision recall bursting changed_winners identical_learning_sets
+training 0 6301 1 [[90.83, 92.37, 2.08, 0.0, 68.21], [91.35, 92.41, 1.5, 0.0, 73.21], [91.13, 92.41, 1.43, 0.0, 68.21]] spread 0.52 within_3pp
+training 0 9221 1 [[99.38, 96.14, 0.62, 0.0, 68.39], [99.77, 96.07, 0.47, 0.0, 68.04], [99.91, 96.21, 0.36, 0.0, 66.61]] spread 0.53 within_3pp
+0 1 20 84.87 79.17 15.94 2.56 58.83
+0 1 60 92.31 93.17 2.34 0.19 68.75
+0 1 100 94.09 93.95 2.18 0.11 65.09
+0 1 180 95.46 94.24 0.98 0.0 70.62
+0 1 200 95.4 94.31 0.89 0.0 67.41
+0 1 220 95.74 94.03 1.62 0.0 70.62
+scored {'steps': 1120, 'actual': 8960, 'predicted': 8800, 'hits': 8425, 'burst': 145, 'miss': 535, 'extra': 375, 'carried': 512, 'same_cells': 791, 'multiple': 95, 'unpredicted_old': 8340, 'new_hits': 8417, 'new_total': 8440, 'new_pred': 8692, 'replayed': 1120, 'extra_if_four': 1866, 'miss1': 103, 'extra5': 172, 'miss0': 281, 'extra6': 200, 'miss4': 37, 'miss3': 46, 'miss2': 68, 'extra8': 2, 'extra7': 1}
+position 2 86.64 84.61 10.86 0.0 28.75 197 167
+position 3 96.78 93.91 0.47 0.0 39.38 78 40
+position 4 100.0 95.31 0.0 0.0 70.0 60 0
+position 5 100.0 98.44 0.0 0.0 86.25 20 0
+position 6 93.43 92.19 0.0 0.0 90.0 100 83
+position 7 95.31 95.31 0.0 0.0 90.0 60 60
+position 8 98.05 98.44 0.0 0.0 90.0 20 25
+training 0 6301 2 [[75.12, 83.57, 10.54, 2.68, 48.93], [73.09, 81.14, 12.23, 2.59, 37.86], [72.3, 81.63, 11.25, 2.68, 41.25]] spread 2.82 within_3pp
+training 0 9221 2 [[87.39, 91.14, 3.5, 4.04, 68.93], [90.15, 91.36, 2.41, 4.6, 62.5], [87.96, 90.33, 2.95, 3.46, 62.5]] spread 2.76 within_3pp
+0 2 20 61.79 62.91 34.77 10.8 39.19
+0 2 60 76.08 83.12 10.36 4.11 51.88
+0 2 100 77.84 84.41 9.92 5.28 53.84
+0 2 180 81.24 86.25 7.32 3.59 50.18
+0 2 200 79.76 85.98 7.1 3.07 51.88
+0 2 220 80.19 85.26 8.67 4.2 55.8
+scored {'steps': 1120, 'actual': 8960, 'predicted': 9526, 'hits': 7639, 'burst': 777, 'miss': 1321, 'extra': 1887, 'carried': 785, 'changed': 376, 'same_cells': 625, 'multiple': 179, 'unpredicted_old': 8038, 'new_hits': 7629, 'new_total': 8165, 'new_pred': 9389, 'winner_drift_miss': 152, 'winner_drift_extra': 162, 'replayed': 1120, 'extra_if_four': 3607, 'miss3': 206, 'extra7': 711, 'miss0': 416, 'extra8': 347, 'miss1': 222, 'miss2': 158, 'miss4': 319, 'extra6': 224, 'extra5': 605}
+position 2 61.1 68.83 29.61 20.7 23.75 399 561
+position 3 94.16 97.03 0.47 1.56 43.75 38 77
+position 4 87.95 87.27 0.23 0.31 51.25 163 153
+position 5 79.41 89.77 7.11 4.92 46.25 131 298
+position 6 78.82 86.64 6.48 1.88 63.12 171 298
+position 7 83.78 76.25 9.38 0.0 81.25 304 189
+position 8 78.93 91.02 7.42 0.0 81.25 115 311
+training 1 6301 1 [[91.14, 91.9, 1.12, 0.0, 70.18], [90.92, 91.18, 1.79, 0.0, 72.5], [90.69, 90.85, 2.12, 0.0, 75.36]] spread 1.05 within_3pp
+training 1 9221 1 [[98.85, 95.58, 0.4, 0.0, 61.61], [98.8, 95.87, 0.13, 0.0, 69.82], [98.53, 95.76, 0.22, 0.0, 67.14]] spread 0.32 within_3pp
+1 1 20 81.18 76.3 19.01 3.29 49.53
+1 1 60 93.48 93.29 1.38 0.03 73.3
+1 1 100 94.08 93.42 1.15 0.0 62.14
+1 1 180 94.8 93.53 0.96 0.0 71.16
+1 1 200 94.55 93.3 1.17 0.0 71.25
+1 1 220 95.33 93.36 1.12 0.0 70.09
+scored {'steps': 1120, 'actual': 8960, 'predicted': 8775, 'hits': 8365, 'burst': 100, 'miss': 595, 'extra': 410, 'carried': 496, 'same_cells': 785, 'multiple': 50, 'unpredicted_old': 8421, 'new_hits': 8361, 'new_total': 8460, 'new_pred': 8732, 'replayed': 1120, 'extra_if_four': 2004, 'miss2': 83, 'branch_miss': 98, 'branch_hit': 1182, 'branch_total': 1280, 'branch': 160, 'wrong_branch': 32, 'branch_extra': 94, 'miss3': 39, 'miss0': 347, 'extra6': 185, 'miss4': 42, 'extra5': 142, 'extra7': 19, 'miss1': 84, 'extra8': 64}
+position 2 79.14 93.67 6.33 0.0 46.25 81 316
+position 3 92.63 92.34 1.48 0.0 50.0 98 94
+position 4 100.0 95.31 0.0 0.0 61.88 60 0
+position 5 100.0 87.5 0.0 0.0 80.62 160 0
+position 6 100.0 93.75 0.0 0.0 80.62 80 0
+position 7 100.0 95.31 0.0 0.0 83.12 60 0
+position 8 100.0 95.62 0.0 0.0 88.12 56 0
+training 1 6301 2 [[80.32, 87.25, 5.25, 2.41, 46.61], [81.67, 87.12, 5.56, 3.17, 48.21], [81.3, 88.42, 4.2, 2.72, 51.43]] spread 1.35 within_3pp
+training 1 9221 2 [[95.8, 93.62, 3.35, 2.99, 55.18], [96.34, 94.69, 2.48, 2.63, 61.96], [93.35, 94.69, 2.54, 3.04, 68.93]] spread 2.99 within_3pp
+1 2 20 52.34 53.87 43.07 12.7 34.77
+1 2 60 82.03 86.69 8.54 2.82 49.73
+1 2 100 88.22 90.61 3.94 3.58 51.96
+1 2 180 88.71 90.9 4.02 2.9 55.09
+1 2 200 87.12 91.55 3.37 2.88 60.18
+1 2 220 89.22 91.45 3.48 2.63 53.66
+scored {'steps': 1120, 'actual': 8960, 'predicted': 9184, 'hits': 8194, 'burst': 312, 'miss': 766, 'extra': 990, 'carried': 469, 'changed': 236, 'same_cells': 601, 'multiple': 684, 'unpredicted_old': 8463, 'new_hits': 8188, 'new_total': 8485, 'new_pred': 9156, 'winner_drift_miss': 80, 'winner_drift_extra': 81, 'replayed': 1120, 'extra_if_four': 4704, 'miss3': 128, 'extra6': 382, 'extra5': 489, 'branch_miss': 73, 'branch_hit': 1207, 'branch_total': 1280, 'branch': 160, 'wrong_branch': 92, 'branch_extra': 125, 'miss0': 401, 'miss1': 49, 'miss2': 77, 'miss4': 111, 'extra7': 70, 'extra8': 49}
+position 2 74.95 83.67 16.33 10.0 23.12 209 358
+position 3 90.62 94.3 3.52 3.36 36.25 73 125
+position 4 94.82 94.38 1.48 1.09 43.75 72 66
+position 5 86.32 89.69 1.56 1.72 52.5 132 182
+position 6 85.73 87.27 0.55 1.09 67.5 163 186
+position 7 98.36 93.75 0.0 0.0 74.38 80 20
+position 8 95.91 97.11 0.94 1.17 78.12 37 53
+training 3 6301 1 [[81.35, 87.81, 2.25, 0.0, 54.82], [81.98, 84.06, 7.14, 0.0, 50.0], [82.56, 84.96, 6.23, 0.0, 50.36]] spread 3.75 unsettled
+training 3 9221 1 [[93.68, 95.62, 1.7, 0.0, 57.14], [92.88, 95.25, 2.08, 0.0, 58.04], [92.62, 95.22, 2.1, 0.0, 54.82]] spread 1.06 within_3pp
+3 1 20 74.74 70.44 24.78 3.56 37.22
+3 1 60 87.51 90.73 3.23 0.0 59.46
+3 1 100 87.76 90.71 3.34 0.0 54.11
+3 1 180 87.43 89.65 4.61 0.0 54.02
+3 1 200 87.59 90.09 4.16 0.0 52.59
+3 1 220 87.99 90.9 2.86 0.0 53.12
+scored {'steps': 1120, 'actual': 8960, 'predicted': 9257, 'hits': 8145, 'burst': 256, 'miss': 815, 'extra': 1112, 'carried': 605, 'same_cells': 595, 'multiple': 72, 'unpredicted_old': 8323, 'new_hits': 8130, 'new_total': 8340, 'new_pred': 9225, 'replayed': 1120, 'extra_if_four': 1818, 'miss1': 211, 'extra5': 470, 'branch_miss': 223, 'branch_hit': 1057, 'branch_total': 1280, 'branch': 160, 'merged': 30, 'wrong_branch': 572, 'branch_extra': 572, 'extra8': 263, 'extra7': 49, 'miss0': 252, 'extra6': 330, 'miss3': 221, 'miss2': 100, 'merged_extra': 160, 'merged_wrong': 160, 'miss4': 31}
+position 2 88.15 97.03 2.97 0.0 29.38 38 167
+position 3 89.45 86.8 1.17 0.0 43.75 169 131
+position 4 100.0 100.0 0.0 0.0 46.25 0 0
+position 5 64.89 82.58 12.73 0.0 55.0 223 572
+position 6 86.97 83.44 3.12 0.0 55.0 212 160
+position 7 99.03 95.31 0.0 0.0 68.12 60 12
+position 8 94.34 91.17 0.0 0.0 74.38 113 70
+training 3 6301 2 [[76.93, 76.45, 9.15, 11.56, 40.54], [76.33, 74.64, 11.47, 14.6, 37.86], [75.63, 73.71, 12.81, 14.64, 32.32]] spread 2.74 within_3pp
+training 3 9221 2 [[84.74, 87.86, 2.63, 4.8, 43.93], [87.16, 88.97, 1.52, 4.93, 51.25], [84.57, 87.21, 3.57, 4.82, 55.18]] spread 2.59 within_3pp
+3 2 20 41.43 35.84 59.86 22.72 19.08
+3 2 60 74.36 75.51 14.7 8.02 44.91
+3 2 100 77.98 78.0 11.31 8.85 40.0
+3 2 180 81.86 81.81 6.5 9.77 44.55
+3 2 200 80.22 80.46 8.19 9.73 43.75
+3 2 220 80.96 82.23 5.99 10.0 37.59
+scored {'steps': 1120, 'actual': 8960, 'predicted': 9101, 'hits': 7368, 'burst': 537, 'miss': 1592, 'extra': 1733, 'carried': 1190, 'changed': 896, 'same_cells': 421, 'multiple': 291, 'unpredicted_old': 7646, 'new_hits': 7343, 'new_total': 7745, 'new_pred': 8977, 'winner_drift_miss': 255, 'winner_drift_extra': 229, 'replayed': 1120, 'extra_if_four': 3628, 'miss2': 229, 'miss1': 276, 'extra5': 815, 'miss0': 473, 'extra6': 446, 'branch_miss': 166, 'branch_hit': 1114, 'branch_total': 1280, 'branch': 160, 'wrong_branch': 201, 'branch_extra': 396, 'miss4': 323, 'miss3': 291, 'extra7': 198, 'extra8': 274, 'merged': 4, 'merged_extra': 23, 'merged_wrong': 23}
+position 2 77.49 85.78 13.59 16.95 18.75 182 319
+position 3 87.61 85.08 7.97 19.3 27.5 191 154
+position 4 90.14 75.0 6.25 7.73 29.38 320 105
+position 5 73.77 87.03 4.06 5.23 31.88 166 396
+position 6 80.84 75.47 4.22 3.83 41.25 314 229
+position 7 81.77 86.56 3.12 9.14 52.5 172 247
+position 8 78.5 80.7 2.73 7.81 61.88 247 283
+training 5 6301 1 [[92.37, 93.21, 3.06, 0.0, 75.89], [92.23, 92.95, 3.33, 0.0, 79.11], [92.3, 93.33, 2.92, 0.0, 79.46]] spread 0.38 within_3pp
+training 5 9221 1 [[90.27, 92.97, 2.9, 0.0, 59.82], [88.29, 92.43, 3.82, 0.0, 53.93], [88.66, 91.27, 4.8, 0.0, 58.39]] spread 1.98 within_3pp
+5 1 20 76.71 75.01 21.49 3.69 52.26
+5 1 60 90.53 92.59 3.63 0.0 65.62
+5 1 100 89.92 91.64 4.63 0.0 59.46
+5 1 180 90.22 92.69 3.57 0.0 66.52
+5 1 200 90.46 92.3 3.86 0.0 68.93
+5 1 220 90.84 92.4 3.63 0.0 64.2
+scored {'steps': 1120, 'actual': 8960, 'predicted': 9114, 'hits': 8279, 'burst': 325, 'miss': 681, 'extra': 835, 'carried': 400, 'same_cells': 719, 'unpredicted_old': 8520, 'new_hits': 8239, 'new_total': 8520, 'new_pred': 9074, 'replayed': 1120, 'extra_if_four': 1733, 'miss1': 249, 'extra8': 411, 'extra7': 201, 'merged_extra': 579, 'merged_wrong': 571, 'branch_miss': 273, 'branch_hit': 1007, 'branch_total': 1280, 'branch': 160, 'merged': 92, 'wrong_branch': 705, 'branch_extra': 721, 'miss3': 124, 'extra5': 174, 'miss0': 94, 'miss2': 138, 'extra6': 49, 'miss4': 76}
+position 2 92.96 94.84 3.52 0.0 30.0 66 92
+position 3 100.0 81.25 0.78 0.0 56.25 240 0
+position 4 100.0 99.92 0.08 0.0 63.12 1 0
+position 5 100.0 96.8 0.08 0.0 70.62 41 0
+position 6 98.31 100.0 0.0 0.0 74.38 0 22
+position 7 58.28 78.67 19.77 0.0 74.38 273 721
+position 8 100.0 95.31 1.17 0.0 80.62 60 0
+training 5 6301 2 [[75.86, 83.19, 13.06, 1.65, 38.04], [79.79, 83.44, 13.04, 1.43, 46.96], [78.52, 83.42, 12.66, 1.99, 51.61]] spread 3.93 unsettled
+training 5 9221 2 [[77.13, 77.14, 8.93, 12.39, 47.86], [76.87, 76.41, 11.21, 14.49, 47.32], [77.47, 76.05, 11.54, 15.27, 49.82]] spread 1.09 within_3pp
+5 2 20 47.5 48.09 47.84 20.41 29.42
+5 2 60 75.51 76.33 15.97 9.23 47.77
+5 2 100 75.07 78.86 13.37 10.2 35.27
+5 2 180 78.37 79.92 12.12 7.96 47.14
+5 2 200 78.02 79.73 12.1 8.63 50.71
+5 2 220 79.29 79.16 12.63 8.58 48.12
+scored {'steps': 1120, 'actual': 8960, 'predicted': 8946, 'hits': 7093, 'burst': 1132, 'miss': 1867, 'extra': 1853, 'carried': 949, 'changed': 769, 'same_cells': 539, 'multiple': 135, 'unpredicted_old': 7927, 'new_hits': 7077, 'new_total': 7995, 'new_pred': 8862, 'winner_drift_miss': 389, 'winner_drift_extra': 103, 'replayed': 1120, 'extra_if_four': 3872, 'extra5': 917, 'miss0': 426, 'extra7': 305, 'miss2': 164, 'miss3': 429, 'branch_miss': 600, 'branch_hit': 680, 'branch_total': 1280, 'branch': 160, 'merged': 36, 'wrong_branch': 409, 'branch_extra': 650, 'miss4': 483, 'extra6': 297, 'miss1': 365, 'extra8': 334, 'merged_extra': 215, 'merged_wrong': 155}
+position 2 78.06 86.17 13.59 18.52 30.0 177 310
+position 3 60.54 51.17 11.25 14.3 36.88 625 427
+position 4 94.52 86.17 8.05 5.94 46.25 177 64
+position 5 91.23 97.58 2.42 4.77 50.0 31 120
+position 6 86.83 96.33 3.67 0.0 56.25 47 187
+position 7 51.13 53.12 36.48 11.41 55.0 600 650
+position 8 91.85 83.59 12.97 5.16 62.5 210 95
+fixed 1 160 98.58 93.3 0.0 0.0 100.0
+fixed 1 180 98.58 93.3 0.0 0.0 100.0
+fixed 1 200 98.58 93.3 0.0 0.0 100.0
+fixed 1 220 98.58 93.3 0.0 0.0 100.0
+control {'steps': 560, 'actual': 4480, 'predicted': 4240, 'hits': 4180, 'burst': 0, 'miss': 300, 'extra': 60, 'carried': 300, 'changed': 0, 'same_cells': 560, 'multiple': 0, 'unpredicted_old': 4120, 'new_hits': 4180, 'new_total': 4180, 'new_pred': 4180, 'winner_drift_miss': 0, 'winner_drift_extra': 0, 'replayed': 560, 'extra_if_four': 160, 'miss3': 20, 'miss0': 220, 'miss4': 60, 'extra5': 60}
+fixed 2 160 85.17 89.73 0.0 0.0 100.0
+fixed 2 180 85.17 89.73 0.0 0.0 100.0
+fixed 2 200 85.17 89.73 0.0 0.0 100.0
+fixed 2 220 85.17 89.73 0.0 0.0 100.0
+control {'steps': 560, 'actual': 4480, 'predicted': 4720, 'hits': 4020, 'burst': 0, 'miss': 460, 'extra': 700, 'carried': 460, 'changed': 0, 'same_cells': 560, 'multiple': 0, 'unpredicted_old': 3920, 'new_hits': 4000, 'new_total': 4000, 'new_pred': 4620, 'winner_drift_miss': 0, 'winner_drift_extra': 0, 'replayed': 560, 'extra_if_four': 1020, 'miss3': 100, 'extra5': 220, 'miss0': 360, 'extra7': 200, 'extra8': 20, 'extra6': 260}
+disjoint 1 160 84.83 88.35 2.86 0.0 43.57
+disjoint 1 180 86.22 88.84 2.23 0.0 45.36
+disjoint 1 200 82.33 87.54 3.88 0.0 39.46
+disjoint 1 220 83.49 88.53 2.72 0.0 38.93
+control {'steps': 560, 'actual': 4480, 'predicted': 4750, 'hits': 3966, 'burst': 122, 'miss': 514, 'extra': 784, 'carried': 420, 'changed': 0, 'same_cells': 218, 'multiple': 0, 'unpredicted_old': 4006, 'new_hits': 3966, 'new_total': 4060, 'new_pred': 4696, 'winner_drift_miss': 0, 'winner_drift_extra': 0, 'replayed': 560, 'extra_if_four': 949, 'miss0': 340, 'extra6': 156, 'extra5': 384, 'miss2': 102, 'miss3': 56, 'extra7': 244, 'miss4': 8, 'miss1': 8}
+disjoint 2 160 79.47 82.88 5.38 4.91 34.46
+disjoint 2 180 79.98 83.55 4.87 4.51 29.29
+disjoint 2 200 78.43 82.92 5.04 3.91 42.86
+disjoint 2 220 77.75 81.96 5.47 4.67 39.64
+control {'steps': 560, 'actual': 4480, 'predicted': 4723, 'hits': 3672, 'burst': 245, 'miss': 808, 'extra': 1051, 'carried': 639, 'changed': 209, 'same_cells': 222, 'multiple': 0, 'unpredicted_old': 3811, 'new_hits': 3667, 'new_total': 3836, 'new_pred': 4693, 'winner_drift_miss': 94, 'winner_drift_extra': 112, 'replayed': 560, 'extra_if_four': 1787, 'miss0': 640, 'miss1': 35, 'extra6': 193, 'miss3': 67, 'miss2': 64, 'extra5': 208, 'extra8': 265, 'extra7': 385, 'miss4': 2}
+sparse 1 160 91.5 93.68 5.11 0.0 55.0
+sparse 1 180 91.78 94.96 3.75 0.0 57.86
+sparse 1 200 92.65 95.62 3.06 0.0 62.68
+sparse 1 220 93.32 95.78 2.81 0.0 55.0
+control {'steps': 560, 'actual': 4480, 'predicted': 4598, 'hits': 4291, 'burst': 126, 'miss': 189, 'extra': 307, 'carried': 80, 'changed': 0, 'same_cells': 308, 'multiple': 0, 'unpredicted_old': 4396, 'new_hits': 4291, 'new_total': 4400, 'new_pred': 4594, 'winner_drift_miss': 0, 'winner_drift_extra': 0, 'replayed': 560, 'extra_if_four': 803, 'extra5': 307, 'miss0': 79, 'miss3': 100, 'miss4': 9, 'miss2': 1}
+sparse 2 160 83.63 94.44 5.45 6.65 32.68
+sparse 2 180 82.91 92.7 7.43 5.33 42.32
+sparse 2 200 82.25 95.6 4.24 5.92 35.36
+sparse 2 220 82.84 95.16 4.73 5.8 39.29
+control {'steps': 560, 'actual': 4480, 'predicted': 5146, 'hits': 4263, 'burst': 212, 'miss': 217, 'extra': 883, 'carried': 32, 'changed': 260, 'same_cells': 220, 'multiple': 22, 'unpredicted_old': 4426, 'new_hits': 4246, 'new_total': 4431, 'new_pred': 5124, 'winner_drift_miss': 54, 'winner_drift_extra': 154, 'replayed': 560, 'extra_if_four': 680, 'extra5': 243, 'extra6': 450, 'miss0': 33, 'extra8': 178, 'miss3': 67, 'extra7': 12, 'miss2': 87, 'miss4': 27, 'miss1': 3}

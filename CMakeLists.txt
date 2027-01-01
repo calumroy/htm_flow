@@ -122,6 +122,8 @@ add_executable(htm_pool_stream EXCLUDE_FROM_ALL tools/diagnostics/pool_stream.cp
 target_link_libraries(htm_pool_stream PRIVATE htm_flow_core)
 add_executable(htm_pool_suite EXCLUDE_FROM_ALL tools/diagnostics/pool_suite.cpp)
 target_link_libraries(htm_pool_suite PRIVATE htm_flow_core)
+add_executable(htm_sequence_trace EXCLUDE_FROM_ALL tools/diagnostics/sequence_trace.cpp)
+target_link_libraries(htm_sequence_trace PRIVATE htm_flow_core)
 
 # Public include directories so consumers get the headers automatically.
 target_include_directories(htm_flow_core PUBLIC
