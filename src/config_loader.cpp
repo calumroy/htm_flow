@@ -80,6 +80,7 @@ HTMLayerConfig parse_layer_node(const YAML::Node& node) {
     cfg.connected_perm = get_or(overlap, "connected_perm", cfg.connected_perm);
     cfg.min_overlap = get_or(overlap, "min_overlap", cfg.min_overlap);
     cfg.min_potential_overlap = get_or(overlap, "min_potential_overlap", cfg.min_potential_overlap);
+    cfg.shuffle_potential_ties = get_or(overlap, "shuffle_potential_ties", cfg.shuffle_potential_ties);
     cfg.wrap_input = get_or(overlap, "wrap_input", cfg.wrap_input);
   }
   // Also support flat keys
@@ -332,6 +333,7 @@ void emit_layer_node(YAML::Emitter& out, const HTMLayerConfig& cfg, int layer_in
   out << YAML::Key << "center_pot_synapses" << YAML::Value << cfg.center_pot_synapses;
   out << YAML::Key << "connected_perm" << YAML::Value << cfg.connected_perm;
   out << YAML::Key << "min_overlap" << YAML::Value << cfg.min_overlap;
+  out << YAML::Key << "shuffle_potential_ties" << YAML::Value << cfg.shuffle_potential_ties;
   out << YAML::Key << "min_potential_overlap" << YAML::Value << cfg.min_potential_overlap;
   out << YAML::Key << "wrap_input" << YAML::Value << cfg.wrap_input;
   out << YAML::EndMap;

@@ -1435,3 +1435,14 @@ TEST(InhibitionCalculatorTest, SerialSortedBasicTest) {
     // Check if the actual output matches the expected output
     ASSERT_EQ(activeColumns, expected_activeColumns);
 }
+
+TEST(InhibitionCalculatorTest, SharedScoreBufferRemainsUnchanged) {
+    inhibition::InhibitionCalculator calc(8, 1, 3, 1, 1, 1, 1, true, true, true, false, true);
+    const std::vector<float> scores(8, 2.0f);
+    calc.calculate_inhibition(scores, {1,8}, scores, {1,8}, true);
+    const auto first = calc.get_active_column_indices();
+    ASSERT_FALSE(first.empty());
+    calc.calculate_inhibition(scores, {1,8}, scores, {1,8}, true);
+    EXPECT_EQ(first, calc.get_active_column_indices());
+    EXPECT_EQ(scores, std::vector<float>(8, 2.0f));
+}

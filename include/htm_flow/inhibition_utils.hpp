@@ -26,7 +26,7 @@ namespace inhibition_utils
         assert(indices.size() == values.size());
 
         size_t indices_size = indices.size();
-        unsigned int num_threads = std::thread::hardware_concurrency();
+        unsigned int num_threads = std::max(1u, std::thread::hardware_concurrency());
         size_t chunk_size = std::max(size_t(1), indices_size / num_threads);
 
         // Calculate the number of chunks

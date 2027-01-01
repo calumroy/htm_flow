@@ -5,6 +5,7 @@
 #include <vector>
 
 #include <taskflow/taskflow.hpp>
+#include <htm_flow/layer_executor.hpp>
 
 #include <htm_flow/sequence_pooler/sequence_types.hpp>
 
@@ -119,7 +120,7 @@ private:
   std::vector<std::uint64_t> current_active_segment_syn_bits_;
   std::vector<int> current_best_segments_;
 
-  tf::Executor executor_;
+  tf::Executor& executor_ = htm_flow::layer_executor();
 };
 
 } // namespace sequence_pooler

@@ -111,6 +111,7 @@ struct HTMLayerConfig {
   bool log_timings = false;  ///< Log per-stage timing information for profiling
   std::optional<std::uint32_t> random_seed;  ///< Optional deterministic layer seed
   bool use_learning_context = false;  ///< Use learning cells for distal prediction and matching.
+  bool shuffle_potential_ties = false;  ///< Experimental per-column input rankings.
   bool unique_sequence_targets = false;  ///< Sample sequence synapses without replacement.
 };
 

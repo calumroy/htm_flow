@@ -56,7 +56,7 @@ HTMLayer::HTMLayer(const HTMLayerConfig& cfg, const std::string& name)
                     cfg_.center_pot_synapses,
                     cfg_.connected_perm,
                     cfg_.min_overlap,
-                    cfg_.wrap_input),
+                    cfg_.wrap_input, cfg_.shuffle_potential_ties),
       inhibition_calc_(cfg_.num_column_cols,
                        cfg_.num_column_rows,
                        cfg_.inhibition_width,

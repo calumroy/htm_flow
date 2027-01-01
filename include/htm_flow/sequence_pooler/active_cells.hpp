@@ -4,6 +4,7 @@
 #include <utility>
 #include <vector>
 #include <taskflow/taskflow.hpp>
+#include <htm_flow/layer_executor.hpp>
 
 #include <htm_flow/sequence_pooler/sequence_types.hpp>
 
@@ -355,7 +356,7 @@ private:
   std::vector<DistalSynapse> seg_new_syn_active_; // (num_columns*cells_per_column*max_synapses_per_segment)
 
   // Executor reused across calls (like other calculators).
-  tf::Executor executor_;
+  tf::Executor& executor_ = htm_flow::layer_executor();
 };
 
 } // namespace sequence_pooler

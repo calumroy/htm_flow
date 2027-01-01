@@ -4,6 +4,7 @@
 #include <vector>
 
 #include <taskflow/taskflow.hpp>
+#include <htm_flow/layer_executor.hpp>
 
 #include <htm_flow/sequence_pooler/sequence_types.hpp>
 
@@ -185,7 +186,7 @@ private:
   // GUI diagnostic only. Remove this with last_positive_update_time().
   std::vector<int> last_positive_update_time_;
 
-  tf::Executor executor_;
+  tf::Executor& executor_ = htm_flow::layer_executor();
 };
 
 } // namespace sequence_pooler

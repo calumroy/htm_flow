@@ -7,6 +7,7 @@
 #include <vector>
 
 #include <taskflow/taskflow.hpp>
+#include <htm_flow/layer_executor.hpp>
 
 #include <htm_flow/sequence_pooler/sequence_types.hpp>
 
@@ -351,7 +352,7 @@ private:
   // keeping the steady-state cost closer to O(#recent learning events).
   std::vector<std::tuple<int, int, int>> learn_entry_log_;
 
-  mutable tf::Executor executor_;
+  tf::Executor& executor_ = htm_flow::layer_executor();
 };
 
 } // namespace temporal_pooler

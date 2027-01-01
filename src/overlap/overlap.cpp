@@ -1,3 +1,4 @@
+#include <htm_flow/layer_executor.hpp>
 #include <iostream>
 #include <numeric>
 #include <random>
@@ -17,7 +18,7 @@ namespace overlap
     // Define a class to calculate the overlap values for columns in a single HTM layer
     OverlapCalculator::OverlapCalculator(int potential_width, int potential_height, int columns_width, int columns_height,
                                          int input_width, int input_height, bool center_pot_synapses, float connected_perm,
-                                         int min_overlap, bool wrap_input)
+                                         int min_overlap, bool wrap_input, bool shuffle_potential_ties)
         : center_pot_synapses_(center_pot_synapses),
           wrap_input_(wrap_input),
           potential_width_(potential_width),
@@ -49,7 +50,22 @@ namespace overlap
         // Make the potential synapse tie breaker matrix.
         // Construct a tiebreaker matrix for the columns potential synapses.
         // It contains small values that help resolve any ties in potential overlap scores for columns.
-        parallel_make_pot_syn_tie_breaker(pot_syn_tie_breaker_, std::make_pair(num_columns_, potential_height * potential_width));
+        const int width = potential_height * potential_width;
+        if (shuffle_potential_ties) {
+            // Each column ranks inputs independently. The total weight of
+            // one row is 0.5, so a tie cannot outweigh an extra input bit.
+            tf::Taskflow graph;
+            graph.for_each_index(0, num_columns_, 1, [this, width](int row) {
+                auto begin = pot_syn_tie_breaker_.begin() + static_cast<std::size_t>(row) * width;
+                const float scale = 1.0f / (float(width) * (width + 1.0f));
+                for (int i = 0; i < width; ++i) begin[i] = (i + 1) * scale;
+                std::mt19937 generator(row);
+                std::shuffle(begin, begin + width, generator);
+            });
+            htm_flow::layer_executor().run(graph).get();
+        } else {
+            parallel_make_pot_syn_tie_breaker(pot_syn_tie_breaker_, {num_columns_, width});
+        }
 
         // Make the column input potential synapse tie breaker matrix.
         parallel_make_col_tie_breaker(col_tie_breaker_, columns_height_, columns_width_);
@@ -86,8 +102,7 @@ namespace overlap
     }
 
     // Function to generate a matrix of tie-breaker values to resolve tie situations
-    // in a grid. Each row in the grid has a unique pattern of tie-breaker values,
-    // generated through random sampling, ensuring the sum of values in any row is less than 0.5.
+    // in a grid. Each row adds a small column bias to the same input ranking.
     void OverlapCalculator::parallel_make_pot_syn_tie_breaker(std::vector<float> &pot_syn_tie_breaker, std::pair<int, int> size)
     {
         int input_height = size.first; // Number of rows in the tie-breaker matrix
@@ -103,7 +118,7 @@ namespace overlap
         const float row_norm = (input_width > 0 && input_height > 0) ? (row_budget / (W * H)) : 0.0f;
 
         tf::Taskflow taskflow; // Taskflow object for parallel execution of row processing
-        tf::Executor executor; // Executor to run the taskflow
+        auto& executor = htm_flow::layer_executor(); // Executor to run the taskflow
 
         // Parallelly populate the tie-breaker matrix, each task handling one row.
         for (int j = 0; j < input_height; ++j)
@@ -172,7 +187,7 @@ namespace overlap
         std::shuffle(indices.begin(), indices.end(), gen);
 
         tf::Taskflow taskflow;
-        tf::Executor executor;
+        auto& executor = htm_flow::layer_executor();
 
         taskflow.for_each_index(0, static_cast<int>(tieBreaker.size()), 1, [&tieBreaker, &uniqueValues, &indices](int j)
                                 {
@@ -296,10 +311,10 @@ namespace overlap
         // Create a Taskflow object to manage tasks and their dependencies.
         // There should be one taskflow object for the entire program.
         tf::Taskflow taskflow;
-        tf::Executor executor;
+        auto& executor = htm_flow::layer_executor();
 
         // Create sub taskflow graphs for each task that must be run after the previous task.
-        tf::Taskflow tf1, tf2, tf3, tf4, tf5, tf6, tf7, tf8, tf9, tf10;
+        tf::Taskflow tf1, tf2, tf3, tf4, tf5, tf6, tf7;
 
         // Calculate the inputs to each column.
         get_col_inputs(inputGrid, inputGrid_shape, col_input_pot_syn_, tf1);
@@ -337,7 +352,7 @@ namespace overlap
         tf::Task f7_task = taskflow.composed_of(tf7).name("add_pot_overlap_epsilon");
         f1_task.precede(f2_task);
         f2_task.precede(f3_task);
-        f2_task.precede(f4_task);
+        f1_task.precede(f4_task);
         f3_task.precede(f7_task);  // Epsilon addition runs after potential overlap calculation
         f4_task.precede(f5_task);
         f5_task.precede(f6_task);
@@ -350,8 +365,6 @@ namespace overlap
         ///////////////////////////////////////////////////////////////////////////
         // Run the constructed taskflow graph.
         ///////////////////////////////////////////////////////////////////////////
-        tf::Future<void> fu = executor.run(taskflow);
-        fu.wait(); // block until the execution completes.
         executor.run(taskflow).wait();
 
         // Print debug information if requested

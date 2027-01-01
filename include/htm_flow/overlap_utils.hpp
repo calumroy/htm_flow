@@ -695,26 +695,13 @@ namespace overlap_utils
         const int step_r = std::max(1, neib_step.first);
         const int step_c = std::max(1, neib_step.second);
 
-        tf::Task load_in_task =
-            taskflow.emplace([&output, &output_shape, &input, &input_shape, &neib_shape, &wrap_mode, &center_neigh]() {})
-                .name("columns2neibs_inputs");
-
-        // IMPORTANT: capture all computed scalars by value. This task is executed after this function returns.
-        tf::Task main_task = taskflow.for_each_index(0, out_rows, 1,
-                                                     [&output,
-                                                      &input,
-                                                      input_shape,
-                                                      neib_shape,
-                                                      out_cols,
-                                                      out_channels,
-                                                      step_r,
-                                                      step_c,
-                                                      &wrap_mode,
-                                                      &center_neigh](int out_r)
-                                                     {
-            const int start_i = out_r * step_r;
-            for (int out_c = 0; out_c < out_cols; ++out_c)
-            {
+        // Parallelise over columns even when the grid has a single row.
+        taskflow.for_each_index(0, out_rows * out_cols, 1,
+            [&output, &input, input_shape, neib_shape, out_cols, out_channels,
+             step_r, step_c, wrap_mode, center_neigh](int column) {
+                const int out_r = column / out_cols;
+                const int out_c = column % out_cols;
+                const int start_i = out_r * step_r;
                 const int start_j = out_c * step_c;
                 for (int ii = 0; ii < neib_shape.first; ++ii)
                 {
@@ -748,10 +735,8 @@ namespace overlap_utils
                         }
                     }
                 }
-            } })
-                                 .name("Columns2Neibs_1D");
+            }).name("Columns2Neibs_1D");
 
-        load_in_task.precede(main_task);
     }
 
     template <typename T>
@@ -792,26 +777,14 @@ namespace overlap_utils
     template <typename T>
     void parallel_calcOverlap(const std::vector<T> &in_grid, int n_rows, int n_cols, std::vector<T> &out_rowsum, tf::Taskflow &taskflow)
     {
-        tf::Task load_in1_task = taskflow.emplace([&in_grid, n_rows, n_cols, &out_rowsum]() {}).name("load_in1_task");
-
-        // Add a task to the Taskflow that applies the compute_sum function to each row of the input b vector.
-        tf::Task task_compute_sum = taskflow.emplace([&in_grid, n_rows, n_cols, &out_rowsum, &taskflow]()
-                                                     { taskflow.for_each_index(0, n_rows, 1, [&](int j)
-                                                                               {
-                                // Define a lambda function that computes the sum of each row of the input in_grid vector.
-                                int row_start = j * n_cols;
-                                int row_end = row_start + n_cols - 1;
-                                T row_sum = 0;
-                                for (int i = row_start; i <= row_end; i++)
-                                {
-                                    int row_idx = i % n_cols;
-                                    row_sum += in_grid[i];
-                                }
-                                out_rowsum[j] = row_sum; }); })
-                                        .name("calcOverlap");
-
-        // Wait for the task to finish.
-        task_compute_sum.succeed(load_in1_task);
+        // Register work before submission. Captured dimensions must survive
+        // this helper returning and the graph must be reusable.
+        taskflow.for_each_index(0, n_rows, 1, [&in_grid, &out_rowsum, n_cols](int row) {
+            const auto start = static_cast<std::size_t>(row) * n_cols;
+            T sum{};
+            for (int col = 0; col < n_cols; ++col) sum += in_grid[start + col];
+            out_rowsum[row] = sum;
+        }).name("calcOverlap");
     }
 
     // Output is the check_conn vector.
@@ -824,26 +797,10 @@ namespace overlap_utils
                                  tf::Taskflow &taskflow)
     {
 
-        tf::Task load_in1_task = taskflow.emplace([&col_syn_perm, n_rows, n_cols]() {}).name("load_in1_task");
-        tf::Task load_in2_task = taskflow.emplace([&col_input_pot_syn, n_rows, n_cols]() {}).name("load_in2_task");
-        auto check_conn_task = taskflow.emplace([&col_syn_perm, &col_input_pot_syn, connected_perm, n_rows, n_cols, &check_conn, &taskflow]()
-                                                { taskflow.for_each_index(0, n_rows * n_cols, 1, [&](int i)
-                                                                          {
-                const int row = i / n_cols;
-                const int col = i % n_cols;
-                // use `row` and `col` to compute the required values
-                int index = row * n_cols + col;
-                if (col_syn_perm[index] > connected_perm) 
-                {
-                    check_conn[index] = col_input_pot_syn[index];  
-                } 
-                else 
-                {
-                    check_conn[index] = static_cast<T>(0);  // Set to 0 as the cortical column synapse is not considered to be connected.
-                } }); })
-                                   .name("get_connected_syn_input");
-
-        check_conn_task.succeed(load_in1_task, load_in2_task);
+        taskflow.for_each_index(0, n_rows * n_cols, 1,
+            [&col_syn_perm, &col_input_pot_syn, &check_conn, connected_perm](int i) {
+                check_conn[i] = col_syn_perm[i] > connected_perm ? col_input_pot_syn[i] : T{};
+            }).name("get_connected_syn_input");
     }
 
     // Get the step sizes for the potential synapses. This is the optimal step size in the x and y direction

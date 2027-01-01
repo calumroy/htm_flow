@@ -1,3 +1,4 @@
+#include <htm_flow/layer_executor.hpp>
 #include <htm_flow/spatiallearn.hpp>
 #include <algorithm>
 // log
@@ -168,15 +169,15 @@ namespace spatiallearn
         // InhibitionCalculator now validates this invariant after each calculation.
 
         tf::Taskflow taskflow;
-        tf::Executor executor;
+        auto& executor = htm_flow::layer_executor();
 
         const float spatialPermanenceInc = spatialPermanenceInc_;
         const float spatialPermanenceDec = spatialPermanenceDec_;
         const float activeColPermanenceDec = activeColPermanenceDec_;
 
-        // Read-only access to previous state during parallel region.
+        // Each active column owns one disjoint input row. Update it after comparison.
         const std::vector<int>& prevActiveCols = prevActiveCols_;
-        const std::vector<int>& prevColPotInputs = prevColPotInputs_;
+        std::vector<int>& prevColPotInputs = prevColPotInputs_;
 
         taskflow.for_each(activeColIndices.begin(), activeColIndices.end(),
                           [&](int c)
@@ -195,6 +196,7 @@ namespace spatiallearn
                                   {
                                       const int pot = colPotInputs[static_cast<size_t>(base + s)];
                                       float &perm = colSynPerm[static_cast<size_t>(base + s)];
+                                      prevColPotInputs[static_cast<size_t>(base + s)] = pot;
 
                                       if (pot == 1)
                                       {
@@ -228,6 +230,7 @@ namespace spatiallearn
                               {
                                   const int pot = colPotInputs[static_cast<size_t>(base + s)];
                                   float &perm = colSynPerm[static_cast<size_t>(base + s)];
+                                  prevColPotInputs[static_cast<size_t>(base + s)] = pot;
 
                                   if (pot == 1)
                                   {
@@ -241,19 +244,6 @@ namespace spatiallearn
                           });
 
         executor.run(taskflow).wait();
-
-        // Update previous pot-inputs only for currently-active columns.
-        for (int c : activeColIndices)
-        {
-            if (c < 0 || c >= numColumns_) {
-                continue;
-            }
-            const int base = c * numPotSynapses_;
-            for (int s = 0; s < numPotSynapses_; ++s)
-            {
-                prevColPotInputs_[static_cast<size_t>(base + s)] = colPotInputs[static_cast<size_t>(base + s)];
-            }
-        }
 
         // Update active state without scanning all columns:
         // - clear previously active columns

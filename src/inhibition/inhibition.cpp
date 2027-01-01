@@ -1,3 +1,4 @@
+#include <htm_flow/layer_executor.hpp>
 // inhibition.cpp
 
 #include <iostream>
@@ -343,10 +344,20 @@ namespace inhibition
     ///    - Store final activation state of each column.
     ///-----------------------------------------------------------------------------
 
-    void InhibitionCalculator::calculate_inhibition(const std::vector<float>& colOverlapGrid, const std::pair<int, int>& colOverlapGridShape,
-                                                    const std::vector<float>& potColOverlapGrid, const std::pair<int, int>& potColOverlapGridShape,
+    void InhibitionCalculator::calculate_inhibition(const std::vector<float>& connectedInput, const std::pair<int, int>& colOverlapGridShape,
+                                                    const std::vector<float>& potentialInput, const std::pair<int, int>& potColOverlapGridShape,
                                                     bool use_serial_sort_calc)
     {
+        // The caller can reuse a score buffer or pass it to both rankings.
+        // Tie breaking must not mutate it or race the other ranking.
+        std::vector<float> connectedScratch, potentialScratch;
+        const bool adjust = useTieBreaker_ && !(use_serial_sort_calc || strictLocalActivity_);
+        if (adjust) {
+            connectedScratch = connectedInput;
+            potentialScratch = potentialInput;
+        }
+        const auto& colOverlapGrid = adjust ? connectedScratch : connectedInput;
+        const auto& potColOverlapGrid = adjust ? potentialScratch : potentialInput;
         // Validate input parameters
         validate_input_parameters(colOverlapGrid, colOverlapGridShape, potColOverlapGrid, potColOverlapGridShape);
 
@@ -363,7 +374,7 @@ namespace inhibition
             //   that are still inactive + not inhibited after pass 1 (Python-like semantics),
             //   and treats existing active columns as consuming local-activity slots.
             tf::Taskflow taskflow;
-            tf::Executor executor;
+            auto& executor = htm_flow::layer_executor();
 
             // Define the taskflow structure for the inhibition calculation
             tf::Taskflow tf1;
@@ -387,10 +398,10 @@ namespace inhibition
             tf::Taskflow tieBreakerTf1, tieBreakerTf2;
             tf::Task addTieBreakerCol, addTieBreakerPot;
             if (useTieBreaker_) {
-                parallel_add_tie_breaker(const_cast<std::vector<float>&>(colOverlapGrid), tieBreakerTf1);
+                parallel_add_tie_breaker(connectedScratch, tieBreakerTf1);
                 addTieBreakerCol = taskflow.composed_of(tieBreakerTf1).name("AddTieBreakerCol");
                 
-                parallel_add_tie_breaker(const_cast<std::vector<float>&>(potColOverlapGrid), tieBreakerTf2);
+                parallel_add_tie_breaker(potentialScratch, tieBreakerTf2);
                 addTieBreakerPot = taskflow.composed_of(tieBreakerTf2).name("AddTieBreakerPot");
             }
 
@@ -945,12 +956,22 @@ namespace inhibition
         prepare_next.precede(process_pass, done);
     }
 
-    void InhibitionCalculator::calculate_serial_sort_inhibition(const std::vector<float>& colOverlapGrid, const std::pair<int, int>& colOverlapGridShape,
-                                                               const std::vector<float>& potColOverlapGrid, const std::pair<int, int>& potColOverlapGridShape)
+    void InhibitionCalculator::calculate_serial_sort_inhibition(const std::vector<float>& connectedInput, const std::pair<int, int>& colOverlapGridShape,
+                                                               const std::vector<float>& potentialInput, const std::pair<int, int>& potColOverlapGridShape)
     {
+        // The caller can reuse a score buffer or pass it to both rankings.
+        // Tie breaking must not mutate it or race the other ranking.
+        std::vector<float> connectedScratch, potentialScratch;
+        const bool adjust = useTieBreaker_;
+        if (adjust) {
+            connectedScratch = connectedInput;
+            potentialScratch = potentialInput;
+        }
+        const auto& colOverlapGrid = adjust ? connectedScratch : connectedInput;
+        const auto& potColOverlapGrid = adjust ? potentialScratch : potentialInput;
         // Create a single Taskflow and Executor object
         tf::Taskflow taskflow;
-        tf::Executor executor;
+        auto& executor = htm_flow::layer_executor();
 
         // Prepare a vector of indices for sorting for the colOverlapGrid
         std::vector<int> sortedIndices_colOver(colOverlapGrid.size());
@@ -970,7 +991,7 @@ namespace inhibition
 
         // Task to add a small tie breaker to the overlap grid (if enabled)
         if (useTieBreaker_) {
-            add_tie_breaker(const_cast<std::vector<float>&>(colOverlapGrid), tf1);
+            add_tie_breaker(connectedScratch, tf1);
         }
 
         // Sort columns by overlap values using parallel_sort
@@ -987,7 +1008,7 @@ namespace inhibition
 
         // Add a small tie breaker to the potential overlap grid (if enabled)
         if (useTieBreaker_) {
-            add_tie_breaker(const_cast<std::vector<float>&>(potColOverlapGrid), tf4);
+            add_tie_breaker(potentialScratch, tf4);
         }
 
         // Sort columns by potential overlap values using parallel_sort
@@ -1008,20 +1029,15 @@ namespace inhibition
         tf::Task f5_task = taskflow.composed_of(tf5).name("SortPotOverlap");
         tf::Task f6_task = taskflow.composed_of(tf6).name("ProcessPotOverlap");
 
-        // Set the task dependencies
+        // Both rankings read independent scores. Only winner selection
+        // must wait for connected winners to consume local capacity.
         if (useTieBreaker_) {
-            tf::Task f1_task = taskflow.composed_of(tf1).name("AddTieBreaker");
-            tf::Task f4_task = taskflow.composed_of(tf4).name("AddTieBreakerPot");
-            f1_task.precede(f2_task);
-            f2_task.precede(f3_task);
-            f3_task.precede(f4_task);
-            f4_task.precede(f5_task);
-            f5_task.precede(f6_task);
-        } else {
-            f2_task.precede(f3_task);
-            f3_task.precede(f5_task);
-            f5_task.precede(f6_task);
+            taskflow.composed_of(tf1).precede(f2_task);
+            taskflow.composed_of(tf4).precede(f5_task);
         }
+        f2_task.precede(f3_task);
+        f3_task.precede(f6_task);
+        f5_task.precede(f6_task);
 
         // Run the constructed taskflow graph
         tf::Future<void> fu = executor.run(taskflow);
@@ -1066,57 +1082,18 @@ namespace inhibition
                                                                           int desiredLocalActivity,
                                                                           int minOverlap)
     {
+        (void)neighbourColsLists;
         // Process columns in sorted order (highest overlap first)
         for (int i : sortedIndices) {
             if (inhibitedCols[i] == 0 && columnActive[i] == 0 && overlapGrid[i] >= minOverlap) {
-                std::vector<int> neighbourCols = neighbourColsLists[i];
-                int numActiveNeighbours = 0;
-
-                // Count active neighbors of column i
-                for (int neighborIndex : neighbourCols)
-                {
-                    if (neighborIndex >= 0 && columnActive[neighborIndex] == 1)
-                    {
-                        numActiveNeighbours++;
-                    }
-                }
-
-                numColsActInNeigh[i] = numActiveNeighbours;
-
-                // Check if activating column i would violate the constraint for ANY neighborhood
-                // that includes column i. A neighborhood centered on position j includes column i
-                // if i is in neighbourColsLists[j], which means j is in colInNeighboursLists[i].
-                // 
-                // For each such position j, count active columns in j's neighborhood.
-                // If count >= desiredLocalActivity, activating i would violate the constraint.
-                bool wouldViolateConstraint = false;
-                
-                // Check i's own neighborhood first
-                if (numActiveNeighbours >= desiredLocalActivity) {
-                    wouldViolateConstraint = true;
-                }
-                
-                // Check all positions that have i in their neighborhood
-                if (!wouldViolateConstraint) {
-                    for (int j : colInNeighboursLists[i]) {
-                        // Count active columns in j's neighborhood (excluding i since i isn't active yet)
-                        int activeInJsNeighborhood = 0;
-                        for (int k : neighbourColsLists[j]) {
-                            if (k != i && columnActive[k] == 1) {
-                                activeInJsNeighborhood++;
-                            }
-                        }
-                        // If j's neighborhood already has desiredLocalActivity active columns,
-                        // activating i would make it exceed the limit
-                        if (activeInJsNeighborhood >= desiredLocalActivity) {
-                            wouldViolateConstraint = true;
-                            break;
-                        }
-                    }
-                }
-
-                // Activate column if it won't violate the constraint
-                if (!wouldViolateConstraint && numColsActInNeigh[i] < desiredLocalActivity)
+                // Counts start at zero and each winner updates every containing
+                // neighbourhood once. Reuse them in both inhibition passes.
+                const auto& affected = colInNeighboursLists[i];
+                const bool full = numColsActInNeigh[i] >= desiredLocalActivity ||
+                    std::any_of(affected.begin(), affected.end(), [&](int j) {
+                        return numColsActInNeigh[j] >= desiredLocalActivity;
+                    });
+                if (!full)
                 {
                     activeColumnsInd.push_back(i);
                     columnActive[i] = 1;

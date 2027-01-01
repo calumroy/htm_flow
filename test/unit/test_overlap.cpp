@@ -1,3 +1,5 @@
+#include <numeric>
+#include <algorithm>
 #include <gtest/gtest.h>
 #include <htm_flow/overlap.hpp>
 #include <htm_flow/overlap_utils.hpp>
@@ -1519,3 +1521,36 @@ TEST(OverlapCalculatorTest, PotSynTieBreakerRowsDiffer)
     ASSERT_TRUE(any_diff) << "Expected row 0 and row 1 of pot syn tie-breaker to differ";
 }
 
+
+TEST(OverlapGraph, FirstRunAndReplayUseCurrentInputs) {
+    for (int workers : {1, 4}) {
+        tf::Executor executor(workers);
+        tf::Taskflow graph, mask, sums;
+        std::vector<float> permanence{0.4f, 0.3f, 0.5f, 0.1f, 0.8f, 0.9f};
+        std::vector<int> input{1, 1, 0, 1, 1, 1}, connected(6, -1), result(2, -1);
+        get_connected_syn_input(permanence, input, 0.3f, 2, 3, connected, mask);
+        parallel_calcOverlap(connected, 2, 3, result, sums);
+        graph.composed_of(mask).precede(graph.composed_of(sums));
+        auto size = mask.num_tasks() + sums.num_tasks();
+        executor.run(graph).get();
+        EXPECT_EQ(result, (std::vector<int>{1, 2}));
+        input = {0, 1, 0, 1, 1, 0};
+        executor.run(graph).get();
+        EXPECT_EQ(result, (std::vector<int>{0, 1}));
+        EXPECT_EQ(mask.num_tasks() + sums.num_tasks(), size);
+    }
+}
+
+TEST(OverlapCalculatorTest, PotentialRankingDependsOnInputAndRespectsCount) {
+    for (int width : {8, 64, 256}) {
+        overlap::OverlapCalculator calculator(width, 1, 32, 1, width, 1, true, 0.3f, 1, true, true);
+        const auto weights = calculator.get_pot_syn_tie_breaker();
+        std::set<int> preferred;
+        for (int c = 0; c < 32; ++c) {
+            auto start = weights.begin() + c * width;
+            preferred.insert(int(std::max_element(start, start + width) - start));
+            EXPECT_LT(std::accumulate(start, start + width, 0.0), 1.0);
+        }
+        EXPECT_GT(preferred.size(), 1u);
+    }
+}

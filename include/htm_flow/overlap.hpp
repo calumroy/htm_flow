@@ -30,7 +30,7 @@ namespace overlap
         // Constructor
         OverlapCalculator(int potential_width, int potential_height, int columns_width, int columns_height,
                           int input_width, int input_height, bool center_pot_synapses, float connected_perm,
-                          int min_overlap, bool wrap_input);
+                          int min_overlap, bool wrap_input, bool shuffle_potential_ties = false);
 
         ///-----------------------------------------------------------------------------
         ///
@@ -119,7 +119,7 @@ namespace overlap
         ///
         /// make_pot_syn_tie_breaker - Create a tie breaker matrix for potential synapses.
         ///
-        /// This function takes a 1D vector simulating a 2D vector of floats representing the self.colInputPotSyn grid and creates a simulated 2D tie breaker matrix (outputs as a 1D vector)
+        /// The default ranking uses a position ramp and a smaller column bias.
         /// holding small values for each element. The tie breaker values are created such that for a particular row in the
         /// colInputPotSyn grid, the sum of all tie breaker values in that row is less than 0.5.
         /// The tie breaker values are all multiples of the same number and each row has a different pattern of tie breaker values.
