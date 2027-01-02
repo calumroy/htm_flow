@@ -1,5 +1,6 @@
 #include <htm_flow/sequence_pooler/predict_cells.hpp>
 
+#include <algorithm>
 #include <cassert>
 #include <taskflow/algorithm/for_each.hpp>
 
@@ -136,7 +137,9 @@ void PredictCellsCalculator::fill_active_synapse_bits(
 
 void PredictCellsCalculator::calculate_predict_cells(int time_step,
                                                      const std::vector<int>& active_cells_time,
-                                                     const std::vector<DistalSynapse>& distal_synapses) {
+                                                     const std::vector<DistalSynapse>& distal_synapses,
+                                                     const std::vector<int>& distal_support) {
+  assert(distal_support.empty() || distal_support.size() == current_best_segments_.size());
   // Basic parameter validation (shape checks).
   assert(static_cast<int>(active_cells_time.size()) == cfg_.num_columns * cfg_.cells_per_column * 2);
   assert(static_cast<std::size_t>(distal_synapses.size()) ==
@@ -188,10 +191,26 @@ void PredictCellsCalculator::calculate_predict_cells(int time_step,
           }
 
           if (best_seg >= 0) {
-            // This cell has at least one active segment -- mark it predictive.
-            set_predict_cell(c, cell, time_step);
+            if (distal_support.empty()) set_predict_cell(c, cell, time_step);
             current_best_segments_[static_cast<std::size_t>(
                 c * cfg_.cells_per_column + cell)] = best_seg;
+          }
+        }
+        if (distal_support.empty()) return;
+        const int base = c * cfg_.cells_per_column;
+        int strongest = 0;
+        for (int i = base; i < base + cfg_.cells_per_column; ++i)
+          if (current_best_segments_[i] >= 0)
+            strongest = std::max(strongest, distal_support[i]);
+        for (int i = base; i < base + cfg_.cells_per_column; ++i) {
+          if (current_best_segments_[i] < 0) continue;
+          if (distal_support[i] >= strongest) {
+            set_predict_cell(c, i - base, time_step);
+          } else {
+            // No forecast was made. Do not reward or punish its local segment.
+            current_best_segments_[i] = -1;
+            const auto stride = cfg_.max_segments_per_cell * synapse_words_per_segment_;
+            std::fill_n(current_active_segment_syn_bits_.begin() + i * stride, stride, 0);
           }
         }
       })

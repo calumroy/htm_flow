@@ -428,7 +428,18 @@ void HTMLayer::step(int n) {
   }
 }
 
-void HTMLayer::step_once() {
+void HTMLayer::step_with_evidence(const std::vector<int>& forward_matches,
+                                  const std::vector<int>& distal_support) {
+  if ((!forward_matches.empty() && (!cfg_.temp_enabled || forward_matches.size() != col_overlap_grid_.size())) ||
+      (!distal_support.empty() && distal_support.size() != std::size_t(num_columns_) * cfg_.cells_per_column))
+    throw std::invalid_argument("Evidence does not match layer");
+  notify_before_step();
+  step_once(forward_matches, distal_support);
+  notify_after_step();
+}
+
+void HTMLayer::step_once(const std::vector<int>& forward_matches,
+                         const std::vector<int>& distal_support) {
   ++timestep_;
 
   if (cfg_.log_timings) {
@@ -448,7 +459,15 @@ void HTMLayer::step_once() {
     STOP_STOPWATCH();
     PRINT_ELAPSED_TIME();
   }
-  const std::vector<float> col_overlap_scores = overlap_calc_.get_col_overlaps();
+  auto col_overlap_scores = overlap_calc_.get_col_overlaps();
+  // A secondary receptive field counts the same input at most once.
+  // Prefer confirmed continuity only at equal integer overlap. The standard
+  // deterministic tie breaker occupies the lower half of each interval.
+  for (std::size_t i = 0; i < forward_matches.size(); ++i) {
+    const int connected = static_cast<int>(col_overlap_scores[i]);
+    if (forward_matches[i] >= cfg_.min_overlap && forward_matches[i] >= connected)
+      col_overlap_scores[i] += (forward_matches[i] - connected) + 0.5f;
+  }
   col_overlap_grid_.assign(col_overlap_scores.begin(), col_overlap_scores.end());
   pot_col_overlap_grid_.assign(overlap_calc_.get_col_pot_overlaps().begin(), overlap_calc_.get_col_pot_overlaps().end());
 
@@ -537,7 +556,7 @@ void HTMLayer::step_once() {
   // A burst activates every cell, but only one represents the new context.
   const auto& context = cfg_.use_learning_context ? active_cells_calc_.get_learn_cells_time()
                                                    : active_cells_calc_.get_active_cells_time();
-  predict_cells_calc_.calculate_predict_cells(timestep_, context, distal_synapses_);
+  predict_cells_calc_.calculate_predict_cells(timestep_, context, distal_synapses_, distal_support);
   if (cfg_.log_timings) {
     STOP_STOPWATCH();
     PRINT_ELAPSED_TIME();

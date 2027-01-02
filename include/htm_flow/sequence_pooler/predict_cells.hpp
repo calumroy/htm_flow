@@ -42,9 +42,12 @@ public:
   // Step 1. Read current active-cells time history (`active_cells_time`).
   // Step 2. Scan distal segments and mark predictive cells for this timestep.
   // Step 3. Save active-segment masks and each cell's best segment.
+  // Optional distal support ranks only local candidates. Negative net votes
+  // can suppress all candidates. A silent bus preserves every local match.
   void calculate_predict_cells(int time_step,
                                const std::vector<int>& active_cells_time,
-                               const std::vector<DistalSynapse>& distal_synapses);
+                               const std::vector<DistalSynapse>& distal_synapses,
+                               const std::vector<int>& distal_support = {});
 
   // --- Outputs ---
   const std::vector<int>& get_predict_cells_time() const;

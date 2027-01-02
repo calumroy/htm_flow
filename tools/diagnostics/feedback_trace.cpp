@@ -1,6 +1,7 @@
 // Compare the same HTM layers with and without a delayed active-cell input.
 // No sequence identity, position, boundary or expected outcome reaches a layer.
 #include <htm_flow/htm_layer.hpp>
+#include "layer_evidence.hpp"
 #include <algorithm>
 #include <iostream>
 #include <memory>
@@ -55,13 +56,33 @@ Bits persistent_cells(const Bits& latest, const Bits& older, int width) {
 class Stack {
   std::vector<std::unique_ptr<htm_flow::HTMLayer>> layers;
   std::vector<Bits> outputs, older;
+  std::vector<trial::Pool> pools;
+  std::vector<Bits> eligible;
+  std::vector<trial::Bus> buses;
+  std::vector<Bits> published;
+  bool secondary, bus, veto, held, readout;
+  bool shuffle = false, log_overlap = false;
+  std::mt19937 scramble;
+  std::vector<Bits> pooled;
   int links;
   bool reserve, interleave, persistent;
 
  public:
   Stack(int bits, int columns, int winners, int seed, int depth, bool pool,
-        int feedback, bool spread, bool filter = false)
-      : links(feedback), reserve(feedback >= 0), interleave(spread), persistent(filter) {
+        int feedback, const std::string& mode = "")
+      : secondary(mode == "--fields" || mode == "--readout" || mode == "--readout-bus"),
+        bus(mode == "--bus" || mode == "--rank" || mode == "--scrambled" ||
+            mode == "--held" || mode == "--scrambled-held" || mode == "--readout-bus"),
+        veto(mode != "--rank"), held(mode == "--held" || mode == "--scrambled-held"),
+        readout(mode == "--readout" || mode == "--readout-bus"),
+        shuffle(mode == "--scrambled" || mode == "--scrambled-held"),
+        log_overlap(mode == "--loss"), scramble(seed), links(feedback), reserve(feedback >= 0),
+        interleave(mode == "--interleave" || mode == "--persistent" || mode == "--staged"),
+        persistent(mode == "--persistent") {
+    if ((secondary || bus || log_overlap) && (reserve || !pool))
+      throw std::invalid_argument("Trial requires unpadded input and upper pooling");
+    if (!mode.empty() && !secondary && !bus && !interleave && !log_overlap)
+      throw std::invalid_argument("Unknown feedback trial");
     for (int i = 0; i < depth; ++i) {
       htm_flow::HTMLayerConfig c;
       c.num_column_rows = c.num_input_rows = c.pot_height = c.inhibition_height = 1;
@@ -80,6 +101,15 @@ class Stack {
       c.random_seed = seed + i;
       layers.push_back(std::make_unique<htm_flow::HTMLayer>(c));
       outputs.emplace_back(cells, 0);
+      if (bus) {
+        buses.emplace_back(i+1 < depth ? cells : 0);
+        published.emplace_back(cells, 0);
+      }
+      if (secondary) {
+        eligible.emplace_back(cells, 0);
+        if (readout) pooled.emplace_back(cells, 0);
+        pools.emplace_back(i ? cells : 0);
+      }
       if (persistent) older.emplace_back(cells, 0);
     }
   }
@@ -101,9 +131,41 @@ class Stack {
       } else {
         layer.set_input(forward);
       }
-      layer.step();
+      Bits matches;
+      if (readout && i) {
+        Bits carry(outputs[i].size());
+        pools[i].overlap(layer.config(), pooled[i], eligible[i-1], &carry);
+        pooled[i].swap(carry);
+      } else if (secondary && i) {
+        matches = pools[i].overlap(layer.config(), eligible[i], eligible[i-1]);
+      }
+      const bool receive = bus && i+1 < int(layers.size());
+      Bits support;
+      if (receive) support = buses[i].read(published[i+1], layer.config().connect_permanence, veto);
+      if (!matches.empty() || receive) layer.step_with_evidence(matches, support);
+      else layer.step();
       if (persistent) older[i].swap(outputs[i]);
-      outputs[i] = layer.output();
+      if (bus && i) {
+        const auto& bursts = layer.burst_columns_time();
+        const int t = layer.timestep();
+        // Only previously and currently active bits qualify in held mode.
+        Bits current = layer.output();
+        for (int j = 0; j < int(current.size()); ++j) {
+          const int b = 2 * (j / layer.config().cells_per_column);
+          published[i][j] = current[j] && bursts[b] != t && bursts[b+1] != t &&
+            (!held || (outputs[i][j] && bursts[b] != t-1 && bursts[b+1] != t-1));
+        }
+        if (shuffle) std::shuffle(published[i].begin(), published[i].end(), scramble);
+        outputs[i].swap(current);
+      } else outputs[i] = layer.output();
+      if (receive) buses[i].observe(layer, outputs[i], published[i+1]);
+      if (secondary) trial::confirm(layer, outputs[i], eligible[i]);
+      if (readout && i) {
+        // Separate output. Never insert these bits into the actual winners.
+        for (int j = 0; j < int(pooled[i].size()); ++j)
+          pooled[i][j] |= eligible[i][j];
+        if (bus) published[i] = pooled[i];
+      }
     }
   }
 
@@ -115,6 +177,16 @@ class Stack {
       const auto& burst = layer.burst_columns_time();
       const auto& pred = layer.predict_cells_time();
       const auto t = layer.timestep();
+      if (log_overlap && i && pos && pass > 200) {
+        std::cerr << pass << ' ' << label << ' ' << pos << ' ' << i+1;
+        for (float score : layer.overlap_scores()) std::cerr << ' ' << int(score);
+        std::cerr << '\n';
+      }
+      if (readout && i) {
+        std::cerr << pass << ' ' << label << ' ' << pos << ' ' << i+1;
+        for (int cell : trial::indices(pooled[i])) std::cerr << ' ' << cell;
+        std::cerr << '\n';
+      }
       std::cout << pass << ' ' << label << ' ' << pos << ' ' << token << ' ' << i+1;
       for (int col = 0; col < layer.num_columns(); ++col) {
         int mask = 0, forecast = 0;
@@ -137,7 +209,7 @@ void check_wiring() {
   if (persistent_cells({1,0,0,1,1,1,1,0}, {1,0,1,0,1,0,1,1}, 2) != Bits{1,0,0,0,0,0,0,0})
     throw std::runtime_error("Unexpected persistent activity");
   for (bool spread : {false, true}) for (int links : {0, 1, 2}) {
-    Stack net(32, 32, 4, 901, 3, true, links, spread);
+    Stack net(32, 32, 4, 901, 3, true, links, spread ? "--interleave" : "");
     std::vector<Bits> last(3, Bits(128));
     for (int t = 0; t < 6; ++t) {
       Bits sensory(32);
@@ -165,18 +237,67 @@ void check_wiring() {
   }
 }
 
+// Check local learning and evidence timing independently of the stream scores.
+void check_distal() {
+  using namespace sequence_pooler;
+  PredictCellsCalculator predictor({2, 2, 1, 1, .2f, 0});
+  std::vector<DistalSynapse> synapses(4, DistalSynapse{0, 0, 1.f});
+  synapses[3].perm = 0;
+  Bits active(8, -1);
+  active[0] = 1;
+  predictor.calculate_predict_cells(1, active, synapses, {1, 2, -1, 10});
+  const auto& best = predictor.get_current_best_segments();
+  if (best != Bits{-1, 0, -1, -1})
+    throw std::runtime_error("Distal votes promoted an unsupported cell or failed to select the best match");
+  const auto& bits = predictor.get_current_active_segment_syn_bits();
+  if (bits[0] || !bits[1] || bits[2] || bits[3])
+    throw std::runtime_error("Suppressed synapses received learning credit");
+  active[0] = 2;
+  predictor.calculate_predict_cells(2, active, synapses, {0, 0, 0, 0});
+  if (best != Bits{0, 0, 0, -1}) throw std::runtime_error("Silent bus changed a prediction");
+
+  trial::Pool pool(2);
+  htm_flow::HTMLayerConfig cfg;
+  cfg.cells_per_column = 2;
+  cfg.temp_spatial_permanence_inc = .12f;
+  for (int n = 0; n < 4; ++n) {
+    const auto matches = pool.overlap(cfg, {1, 0}, {1, 1, 1, 0});
+    if (matches[0] != (n == 3 ? 3 : 0)) throw std::runtime_error("Premature field credit");
+  }
+  if (pool.overlap(cfg, {1, 0}, {0, 0, 0, 1})[0] ||
+      pool.overlap(cfg, {0, 1}, {1, 1, 1, 0})[0])
+    throw std::runtime_error("Field matched unrelated inputs or a different cell");
+
+  Stack control(32, 32, 4, 903, 3, true, -1);
+  Stack distal(32, 32, 4, 903, 3, true, -1, "--bus");
+  for (int t = 0; t < 60; ++t) {
+    Bits sensory(32);
+    for (int j = 0; j < 5; ++j) sensory[((t%5)*6+j)%32] = 1;
+    control.step(sensory);
+    distal.step(sensory);
+    if (distal.layer(0).active_column_indices() != control.layer(0).active_column_indices())
+      throw std::runtime_error("Distal input changed sensory winners");
+    for (int i = 0; i < 3; ++i) {
+      const auto state = distal.layer(i).snapshot();
+      if (!state.input || *state.input != (i ? distal.layer(i-1).output() : sensory))
+        throw std::runtime_error("Bus used a forward input slot");
+    }
+  }
+}
+
 } // namespace
 
-int main(int argc, char** argv) {
+int main(int argc, char** argv) try {
   if (argc == 2 && std::string(argv[1]) == "--check") {
     check_wiring();
+    check_distal();
     return 0;
   }
-  const bool filter = argc == 12 && std::string(argv[11]) == "--persistent";
-  const bool staged = argc == 12 && std::string(argv[11]) == "--staged";
-  const bool spread = filter || staged || (argc == 12 && std::string(argv[11]) == "--interleave");
-  if (argc != 11 && !spread) {
+  const std::string mode = argc == 12 ? argv[11] : "";
+  const bool staged = mode == "--staged";
+  if (argc != 11 && argc != 12) {
     std::cerr << "usage: htm_feedback_trace bits columns winners length patterns shared seed depth pooling links [--interleave|--persistent|--staged]\n"
+                 "Unpadded trials (pooling 1, links -1): --fields, --rank, --bus, --held, --readout, --readout-bus, --scrambled, --scrambled-held, --loss\n"
                  "links: -1 unpadded, 0 silent, 1 layer 2 to 1, 2 also layer 3 to 2\n";
     return 2;
   }
@@ -188,7 +309,7 @@ int main(int argc, char** argv) {
       patterns % 2 || shared < 0 || shared > length-2 || depth < 2 || depth > 3 ||
       pool < 0 || pool > 1 || links < -1 || links >= depth) return 2;
 
-  Stack net(bits, columns, winners, seed, depth, pool, links, spread, filter);
+  Stack net(bits, columns, winners, seed, depth, pool, links, mode);
   std::mt19937 encode(seed), shuffle(seed+1);
   std::vector<Bits> tokens(patterns * length, Bits(bits));
   for (auto& token : tokens) {
@@ -214,4 +335,7 @@ int main(int argc, char** argv) {
     }
     if (pass >= 141) std::cout.flush();
   }
+} catch (const std::exception& error) {
+  std::cerr << error.what() << '\n';
+  return 2;
 }

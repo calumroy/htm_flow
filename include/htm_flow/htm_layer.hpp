@@ -106,6 +106,13 @@ public:
   /// Get the number of columns.
   int num_columns() const { return num_columns_; }
 
+  /// Experimental single step. Empty vectors leave the regular stages unchanged.
+  /// Only a pooling layer may use additional feedforward matches. Distal support
+  /// can only rank locally predicted cells within the same column.
+  void step_with_evidence(const std::vector<int>& forward_matches,
+                          const std::vector<int>& distal_support);
+  const std::vector<float>& overlap_scores() const { return col_overlap_grid_; }
+
   /// Get active column indices (sparse).
   const std::vector<int>& active_column_indices() const { return active_col_indices_; }
 
@@ -126,7 +133,8 @@ public:
   int output_cols() const { return cfg_.num_column_cols * cfg_.cells_per_column; }
 
 private:
-  void step_once();
+  void step_once(const std::vector<int>& forward_matches = {},
+                 const std::vector<int>& distal_support = {});
   /// Check if a timestep value is stored in a 2-slot time history tensor.
   static bool time_is_set(const std::vector<int>& time_tensor2, int idx0, int time_step);
   /// Convert (x, y) column coordinates to flat index.
