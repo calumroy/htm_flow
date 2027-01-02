@@ -14,6 +14,10 @@ The architecture allows flexible configuration and testing of single layers, mul
 
 ## Active cell feedback experiment
 
+[Learning separate groups of successor cells](docs/SUCCESSOR_GROUPS.md)
+compares stable outputs, ordinary layer activity and the first burst after
+a pooling decision changes the winning columns.
+
 [Distal bus and temporal pooling results](docs/DISTAL_BUS.md) show what
 happens when upper cells influence predictions through separate synapses.
 The diagnostic checks that the sensory winners stay the same.

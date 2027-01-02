@@ -1,5 +1,7 @@
 # Can higher cells resolve a shared sequence?
 
+The [follow-up](SUCCESSOR_GROUPS.md) tests several groups of connections per cell.
+
 Higher cells can help on some streams. The result depends on the stream
 and on which cells the bus carries. We have no reliable improvement in
 temporal pooling yet. These experiments leave the normal network and
