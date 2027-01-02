@@ -115,6 +115,10 @@ Keep reliability checks out of the default learning path. A segment
 score can distinguish two segments on a cell. It cannot select two
 different outcomes when the same evidence reaches the same segment.
 
+The [local history study](LOCAL_HISTORY.md) tests slower learning and
+checks individual synapses on later observations. Neither approach
+reliably separated competing endings across streams.
+
 Trace back from those collisions to the earliest step where the
 histories still differed. Check sensory winners, learning cells and
 the sources that the segment could have connected to. If the history

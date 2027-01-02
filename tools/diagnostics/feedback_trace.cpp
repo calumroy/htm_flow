@@ -72,7 +72,7 @@ class Stack {
 
  public:
   Stack(int bits, int columns, int winners, int seed, int depth, bool pool,
-        int feedback, const std::string& mode = "")
+        int feedback, const std::string& mode = "", float lower_rate_scale = 1)
       : grouped(mode == "--groups" || mode == "--groups-bus" || mode == "--groups-compete" ||
                 mode == "--carry" || mode == "--carry-bus"), compete(mode == "--groups-compete"), learn(mode != "--carry" && mode != "--carry-bus"),
         secondary(mode == "--fields" || mode == "--readout" || mode == "--readout-bus"),
@@ -90,6 +90,10 @@ class Stack {
       throw std::invalid_argument("Unknown feedback trial");
     for (int i = 0; i < depth; ++i) {
       auto c = trial::group_config(winners);
+      if (i == 0) {
+        c.sequence_permanence_inc *= lower_rate_scale;
+        c.sequence_permanence_dec *= lower_rate_scale;
+      }
       c.num_column_rows = c.num_input_rows = c.pot_height = c.inhibition_height = 1;
       c.num_column_cols = c.inhibition_width = columns;
       const int cells = columns * c.cells_per_column;
@@ -434,6 +438,16 @@ int main(int argc, char** argv) try {
     check_evidence();
     return 0;
   }
+  float lower_rate_scale = 1;
+  if (argc == 15 && std::string(argv[12]) == "--segments" &&
+      std::string(argv[13]) == "--lower-rate-scale") {
+    std::size_t used = 0;
+    const std::string value = argv[14];
+    lower_rate_scale = std::stof(value, &used);
+    if (used != value.size() || !(lower_rate_scale > 0 && lower_rate_scale <= 1))
+      throw std::invalid_argument("Lower rate scale must be in (0, 1]");
+    argc -= 2;
+  }
   const bool segments = argc == 13 && std::string(argv[12]) == "--segments";
   const std::string mode = argc == 12 || segments ? argv[11] : "";
   const bool staged = mode == "--staged";
@@ -442,7 +456,7 @@ int main(int argc, char** argv) try {
   if (argc != 11 && argc != 12 && !(segments && trace)) {
     std::cerr << "usage: htm_feedback_trace bits columns winners length patterns shared seed depth pooling links [--interleave|--persistent|--staged]\n"
                  "Unpadded trials (pooling 1, links -1): --fields, --rank, --bus, --held, --readout, --readout-bus, --scrambled, --scrambled-held, --loss, --groups, --carry, --groups-compete, --groups-bus, --carry-bus\n"
-                 "Full activity traces: --ordered-trace, --mixed-trace, --mixed-training [--segments]\n"
+                 "Full activity traces: --ordered-trace, --mixed-trace, --mixed-training [--segments [--lower-rate-scale FACTOR]]\n"
                  "Replay: htm_feedback_trace --replay columns winners seed < masks\n"
                  "links: -1 unpadded, 0 silent, 1 layer 2 to 1, 2 also layer 3 to 2\n";
     return 2;
@@ -455,7 +469,7 @@ int main(int argc, char** argv) try {
       patterns % 2 || shared < 0 || shared > length-2 || depth < 2 || depth > 3 ||
       pool < 0 || pool > 1 || links < -1 || links >= depth) return 2;
 
-  Stack net(bits, columns, winners, seed, depth, pool, links, trace ? "" : mode);
+  Stack net(bits, columns, winners, seed, depth, pool, links, trace ? "" : mode, lower_rate_scale);
   std::mt19937 encode(seed), shuffle(seed+1);
   std::vector<Bits> tokens(patterns * length, Bits(bits));
   for (auto& token : tokens) {
