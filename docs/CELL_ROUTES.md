@@ -128,12 +128,10 @@ Forcing cells to stay active could displace other winners. Giving
 downstream synapses a segment identifier would change what a cell sends.
 Neither change follows from these results.
 
-The next local experiment should start **one transition earlier**, where
-different segments still fire. In the 19 immediate cases, check whether
-the original column had an alternative learning cell when it assigned
-the second route. Compare the cost of using it with the cost of replacing
-its previous association. Test common endings as well as different ones.
-Do not use the scorer's knowledge of which cases failed to drive allocation.
+The [allocation study](ALLOCATION_TRANSFER.md) goes **one transition
+earlier** in the 19 immediate cases. It checks whether another cell had
+room and tests five local rules on common and different endings. The
+learner never receives the scorer's list of failures.
 
 With K slots and W synapses per slot, storing K combinations costs at
 most O(K²) bits per cell for segment membership or O(K²W) bits with

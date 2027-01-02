@@ -427,6 +427,23 @@ void check_groups() {
 } // namespace
 
 int main(int argc, char** argv) try {
+  if (argc == 7 && std::string(argv[1]) == "--input-trace") {
+    const int bits = std::stoi(argv[2]), columns = std::stoi(argv[3]);
+    const int winners = std::stoi(argv[4]), seed = std::stoi(argv[5]), pool = std::stoi(argv[6]);
+    if (bits < 1 || winners < 2 || columns < winners || pool < 0 || pool > 1) return 2;
+    Stack net(bits, columns, winners, seed, 2, pool, -1);
+    Bits input(bits);
+    int step = 0;
+    std::string row;
+    while (std::getline(std::cin, row)) {
+      if (row.size() != input.size() || row.find_first_not_of("01") != std::string::npos)
+        throw std::invalid_argument("Expected one fixed-width binary input per line");
+      std::transform(row.begin(), row.end(), input.begin(), [](char bit) { return bit - '0'; });
+      net.step(input);
+      net.write(0, 0, ++step, 0);
+    }
+    return step > 0 ? 0 : 2;
+  }
   if (argc == 5 && std::string(argv[1]) == "--segment-replay")
     return trial::replay(std::stoi(argv[2]), std::stoi(argv[3]), std::stoi(argv[4]), true);
   if (argc == 5 && std::string(argv[1]) == "--replay")
@@ -457,6 +474,7 @@ int main(int argc, char** argv) try {
     std::cerr << "usage: htm_feedback_trace bits columns winners length patterns shared seed depth pooling links [--interleave|--persistent|--staged]\n"
                  "Unpadded trials (pooling 1, links -1): --fields, --rank, --bus, --held, --readout, --readout-bus, --scrambled, --scrambled-held, --loss, --groups, --carry, --groups-compete, --groups-bus, --carry-bus\n"
                  "Full activity traces: --ordered-trace, --mixed-trace, --mixed-training [--segments [--lower-rate-scale FACTOR]]\n"
+                 "External inputs: --input-trace bits columns winners seed pooling < binary_rows\n"
                  "Replay: htm_feedback_trace --replay columns winners seed < masks\n"
                  "links: -1 unpadded, 0 silent, 1 layer 2 to 1, 2 also layer 3 to 2\n";
     return 2;
