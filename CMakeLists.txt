@@ -126,6 +126,8 @@ add_executable(htm_sequence_trace EXCLUDE_FROM_ALL tools/diagnostics/sequence_tr
 target_link_libraries(htm_sequence_trace PRIVATE htm_flow_core)
 add_executable(htm_context_fork EXCLUDE_FROM_ALL tools/diagnostics/context_fork.cpp)
 target_link_libraries(htm_context_fork PRIVATE htm_flow_core)
+add_executable(htm_feedback_trace EXCLUDE_FROM_ALL tools/diagnostics/feedback_trace.cpp)
+target_link_libraries(htm_feedback_trace PRIVATE htm_flow_core)
 
 # Public include directories so consumers get the headers automatically.
 target_include_directories(htm_flow_core PUBLIC
