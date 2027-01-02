@@ -5,6 +5,10 @@ cells can keep an output stable without changing the underlying network.
 Letting those groups compete for ordinary columns broke predictions.
 A score based on persistence alone would have favoured the wrong change.
 
+The [follow-up investigation](POOL_BOUNDARIES.md) checks how much of
+the overlap comes from the order of presentation. It distinguishes
+retained cells from cells that independently win a second time.
+
 ## What prior tests ruled out
 
 - The [text investigation](https://github.com/calumroy/chat_htm/blob/22a4db9/docs/TEMPORAL_POOLING_INVESTIGATION.md)

@@ -22,7 +22,10 @@ and predict what comes next.
 8. **Learn where patterns start and end.** Give the network a continuous
    stream. Do not add boundary flags, blank steps or resets to mark a sentence
    or any other pattern. Tests may use labels to score predictions, never to
-   guide learning.
+   guide learning. Check whether the presentation order makes one pattern
+   predict another. Vary the training order while keeping exposure counts
+   and evaluation order fixed. Separate cells that the pool kept from cells
+   that won again independently.
 9. **Learn from evidence that applies to new streams.** Explain each core
    rule in terms of activity, prediction errors or available capacity.
    Keep words, example orders, expected endings and test-specific timing

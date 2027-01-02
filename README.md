@@ -14,6 +14,9 @@ The architecture allows flexible configuration and testing of single layers, mul
 
 ## Active cell feedback experiment
 
+[Why separate pools carry cells across sequences](docs/POOL_BOUNDARIES.md)
+tests the effects of training order and prediction errors on layer 2.
+
 [Learning separate groups of successor cells](docs/SUCCESSOR_GROUPS.md)
 compares stable outputs, ordinary layer activity and the first burst after
 a pooling decision changes the winning columns.
