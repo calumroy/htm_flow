@@ -14,6 +14,10 @@ The architecture allows flexible configuration and testing of single layers, mul
 
 ## Active cell feedback experiment
 
+[Distal bus and temporal pooling results](docs/DISTAL_BUS.md) show what
+happens when upper cells influence predictions through separate synapses.
+The diagnostic checks that the sensory winners stay the same.
+
 [Run the feedback comparison](docs/ACTIVE_CELL_FEEDBACK.md) to measure
 whether layer 2 or layer 3 retains context through a shared sequence.
 Feedback is confined to this diagnostic. The normal region still runs

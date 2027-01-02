@@ -38,6 +38,15 @@ def diagnostic(rows, layer, labels, length, fork, extra, mode):
     totals = Counter()
     if layer == 1:
         return totals
+    if mode == "held":
+        # At the split t, the receiver forecast at t-1 using source cells
+        # active without a burst at both t-2 and t-3.
+        for e in range(201, 221):
+            published = {j: rows[e, j, fork-2].stable & rows[e, j, fork-3].stable
+                         for j in labels}
+            for j, cells in published.items():
+                totals.update(sent=len(cells), empty=int(not cells),
+                              same=int(cells == published[j ^ 1]))
     if mode == "loss":
         for (e, j, p), now in rows.items():
             if e <= 200 or not 0 < p < length-1:
@@ -89,7 +98,7 @@ def result(name, layer, t, d):
                                      "covers_both same_forecast fork_hits fork_false fork_added "
                                      "winners bursts added hits false distinct_activity triple_total "
                                      "across inputs token_correct steps").split()},
-                **{k: d.get(k, "") for k in "confirmed lost below_min kept pool_size pool_pair boundary_size cross pool_three pool_denom pool_correct".split()})
+                **{k: d.get(k, "") for k in "confirmed lost below_min kept pool_size pool_pair boundary_size cross pool_three pool_denom pool_correct sent empty same".split()})
 
 
 def evaluate(folder, execute=None):

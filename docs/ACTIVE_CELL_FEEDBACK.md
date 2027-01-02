@@ -1,5 +1,7 @@
 # Can activity in a higher layer help predict a long sequence?
 
+The [distal bus experiment](DISTAL_BUS.md) tests the next step without reserving input positions.
+
 The test starts from `99fd55a`. It uses the existing learning rules.
 Layer 1 performs spatial and sequence learning. Only the higher layers
 can learn temporal pools. They use the same learning rates so that the

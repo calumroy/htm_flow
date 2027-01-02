@@ -5,8 +5,17 @@ from distal_suite import diagnostic, result
 from feedback_scores import frame
 
 
-
 class ProbeTests(unittest.TestCase):
+    def test_bus_observes_only_available_nonbursting_cells(self):
+        rows = {}
+        for e in range(201, 221):
+            for j in range(2):
+                rows[e, j, 1] = frame(1, ["0,1,0,0"])
+                rows[e, j, 2] = frame(2, ["0,15,0,1" if j else "0,1,0,0"])
+                rows[e, j, 3] = frame(3, ["1,1,0,0"])
+        d = diagnostic(rows, 2, [0, 1], 6, 4, {}, "held")
+        self.assertEqual(d, dict(sent=20, empty=20, same=0))
+
     def test_loss_uses_next_overlap_and_excludes_continuing_columns(self):
         rows = {(201, 0, 0): frame(0, ["0,0,1,0", "1,0,1,0", "2,1,1,0"]),
                 (201, 0, 1): frame(1, ["0,1,0,0", "1,1,0,0", "2,1,0,0", "3,15,0,1"]),
