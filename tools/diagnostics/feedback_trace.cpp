@@ -1,7 +1,7 @@
 // Compare the same HTM layers with and without a delayed active-cell input.
 // No sequence identity, position, boundary or expected outcome reaches a layer.
 #include <htm_flow/htm_layer.hpp>
-#include "layer_evidence.hpp"
+#include "successor_groups.hpp"
 #include <algorithm>
 #include <iostream>
 #include <memory>
@@ -60,6 +60,9 @@ class Stack {
   std::vector<Bits> eligible;
   std::vector<trial::Bus> buses;
   std::vector<Bits> published;
+  std::vector<trial::SuccessorGroups> groups;
+  std::vector<trial::Confirmations> evidence;
+  bool grouped, compete, learn;
   bool secondary, bus, veto, held, readout;
   bool shuffle = false, log_overlap = false;
   std::mt19937 scramble;
@@ -70,8 +73,10 @@ class Stack {
  public:
   Stack(int bits, int columns, int winners, int seed, int depth, bool pool,
         int feedback, const std::string& mode = "")
-      : secondary(mode == "--fields" || mode == "--readout" || mode == "--readout-bus"),
-        bus(mode == "--bus" || mode == "--rank" || mode == "--scrambled" ||
+      : grouped(mode == "--groups" || mode == "--groups-bus" || mode == "--groups-compete" ||
+                mode == "--carry" || mode == "--carry-bus"), compete(mode == "--groups-compete"), learn(mode != "--carry" && mode != "--carry-bus"),
+        secondary(mode == "--fields" || mode == "--readout" || mode == "--readout-bus"),
+        bus(mode == "--carry-bus" || mode == "--groups-bus" || mode == "--bus" || mode == "--rank" || mode == "--scrambled" ||
             mode == "--held" || mode == "--scrambled-held" || mode == "--readout-bus"),
         veto(mode != "--rank"), held(mode == "--held" || mode == "--scrambled-held"),
         readout(mode == "--readout" || mode == "--readout-bus"),
@@ -79,9 +84,9 @@ class Stack {
         log_overlap(mode == "--loss"), scramble(seed), links(feedback), reserve(feedback >= 0),
         interleave(mode == "--interleave" || mode == "--persistent" || mode == "--staged"),
         persistent(mode == "--persistent") {
-    if ((secondary || bus || log_overlap) && (reserve || !pool))
+    if ((grouped || secondary || bus || log_overlap) && (reserve || !pool))
       throw std::invalid_argument("Trial requires unpadded input and upper pooling");
-    if (!mode.empty() && !secondary && !bus && !interleave && !log_overlap)
+    if (!mode.empty() && !grouped && !secondary && !bus && !interleave && !log_overlap)
       throw std::invalid_argument("Unknown feedback trial");
     for (int i = 0; i < depth; ++i) {
       htm_flow::HTMLayerConfig c;
@@ -101,6 +106,11 @@ class Stack {
       c.random_seed = seed + i;
       layers.push_back(std::make_unique<htm_flow::HTMLayer>(c));
       outputs.emplace_back(cells, 0);
+      if (grouped) {
+        evidence.emplace_back();
+        groups.emplace_back(i ? cells : 0, seed+i);
+        pooled.emplace_back(cells, 0);
+      }
       if (bus) {
         buses.emplace_back(i+1 < depth ? cells : 0);
         published.emplace_back(cells, 0);
@@ -132,7 +142,10 @@ class Stack {
         layer.set_input(forward);
       }
       Bits matches;
-      if (readout && i) {
+      if (grouped && i) {
+        auto scores = groups[i].match(evidence[i-1], layer.config(), learn);
+        if (compete) matches.swap(scores);
+      } else if (readout && i) {
         Bits carry(outputs[i].size());
         pools[i].overlap(layer.config(), pooled[i], eligible[i-1], &carry);
         pooled[i].swap(carry);
@@ -145,7 +158,16 @@ class Stack {
       if (!matches.empty() || receive) layer.step_with_evidence(matches, support);
       else layer.step();
       if (persistent) older[i].swap(outputs[i]);
-      if (bus && i) {
+      if (grouped) {
+        auto current = layer.output();
+        evidence[i].update(layer, current, outputs[i]);
+        outputs[i].swap(current);
+        if (i) {
+          pooled[i] = groups[i].finish(evidence[i], layer.config().desired_local_activity,
+                                       compete ? &outputs[i] : nullptr);
+          if (bus) published[i] = pooled[i];
+        }
+      } else if (bus && i) {
         const auto& bursts = layer.burst_columns_time();
         const int t = layer.timestep();
         // Only previously and currently active bits qualify in held mode.
@@ -182,7 +204,7 @@ class Stack {
         for (float score : layer.overlap_scores()) std::cerr << ' ' << int(score);
         std::cerr << '\n';
       }
-      if (readout && i) {
+      if ((readout || (grouped && !compete)) && i) {
         std::cerr << pass << ' ' << label << ' ' << pos << ' ' << i+1;
         for (int cell : trial::indices(pooled[i])) std::cerr << ' ' << cell;
         std::cerr << '\n';
@@ -285,19 +307,55 @@ void check_distal() {
   }
 }
 
+void check_groups() {
+  htm_flow::HTMLayerConfig cfg;
+  cfg.cells_per_column = 2;
+  cfg.max_segments_per_cell = 2;
+  cfg.max_synapses_per_segment = 3;
+  cfg.temp_spatial_permanence_inc = .12f;
+  cfg.activation_threshold = 2;
+  trial::SuccessorGroups bank(4, 42);
+  const trial::Confirmations seed{{1,0,0,0}, {0}, 0};
+  const trial::Confirmations empty{{0,0,0,0}, {}, 0};
+  const trial::Confirmations a{{1,1,1,0,0,0}, {0,1,2}, 0};
+  const trial::Confirmations b{{0,0,0,1,1,1}, {3,4,5}, 0};
+  auto observe = [&](const trial::Confirmations& input, bool expected) {
+    bank.finish(seed, 1);
+    const auto scores = bank.match(input, cfg, true);
+    if ((scores[0] > 0) != expected || scores[1] != 0 ||
+        bank.finish(empty, 1)[0] != int(expected))
+      throw std::runtime_error("Incorrect group support");
+  };
+  for (int i = 0; i < 3; ++i) {
+    observe(a, false);
+    observe(b, false);
+  }
+  // Training on the second group must preserve the first.
+  observe(a, true);
+  observe(b, true);
+  auto ambiguous = a;
+  ambiguous.errors = 1;
+  observe(ambiguous, false);
+  observe(empty, false);
+  if (bank.match(a, cfg, true)[0]) throw std::runtime_error("Expired group returned without a cue");
+  if (trial::indices(bank.finish(a, 1)).size() != 1)
+    throw std::runtime_error("Pool exceeded the winner budget");
+}
+
 } // namespace
 
 int main(int argc, char** argv) try {
   if (argc == 2 && std::string(argv[1]) == "--check") {
     check_wiring();
     check_distal();
+    check_groups();
     return 0;
   }
   const std::string mode = argc == 12 ? argv[11] : "";
   const bool staged = mode == "--staged";
   if (argc != 11 && argc != 12) {
     std::cerr << "usage: htm_feedback_trace bits columns winners length patterns shared seed depth pooling links [--interleave|--persistent|--staged]\n"
-                 "Unpadded trials (pooling 1, links -1): --fields, --rank, --bus, --held, --readout, --readout-bus, --scrambled, --scrambled-held, --loss\n"
+                 "Unpadded trials (pooling 1, links -1): --fields, --rank, --bus, --held, --readout, --readout-bus, --scrambled, --scrambled-held, --loss, --groups, --carry, --groups-compete, --groups-bus, --carry-bus\n"
                  "links: -1 unpadded, 0 silent, 1 layer 2 to 1, 2 also layer 3 to 2\n";
     return 2;
   }
