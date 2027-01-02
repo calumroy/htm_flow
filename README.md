@@ -12,6 +12,13 @@ HTM is a biologically-inspired machine learning algorithm that models the neocor
 
 The architecture allows flexible configuration and testing of single layers, multi-layer regions, or complete networks.
 
+## Active cell feedback experiment
+
+[Run the feedback comparison](docs/ACTIVE_CELL_FEEDBACK.md) to measure
+whether layer 2 or layer 3 retains context through a shared sequence.
+Feedback is confined to this diagnostic. The normal region still runs
+from lower to higher layers.
+
 ## What the network should learn
 
 A feature that stays present can keep its active cell. Evaluate whether
