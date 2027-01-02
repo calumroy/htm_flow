@@ -48,7 +48,7 @@ class SuccessorGroups {
   Bits anchors, priority;
   int step = 0;
 
-  int support(int id, const Confirmations& input, const htm_flow::HTMLayerConfig& cfg) {
+  int support(int id, const Confirmations& input, const htm_flow::HTMLayerConfig& cfg, bool update) {
     auto& bank = banks[id];
     Segment* best = nullptr;
     int most = cfg.activation_threshold;
@@ -61,6 +61,11 @@ class SuccessorGroups {
     }
     // Connections count only after repeated observations. New learning
     // never contributes to the decision at this step.
+    if (!update) {
+      if (!best) return 0;
+      const int known = best->field.matches(input.cells, cfg.connected_perm);
+      return known - input.errors > cfg.activation_threshold ? known : 0;
+    }
     int connected = 0;
     if (best) {
       connected = best->field.matches(input.cells, cfg.connected_perm);
@@ -84,15 +89,18 @@ class SuccessorGroups {
     std::shuffle(priority.begin(), priority.end(), std::mt19937(seed));
   }
 
+  // Immediately after match these are retained cells, before new admissions.
+  const Bits& members() const { return anchors; }
+
   // Score only the previous sparse pool. One job owns each cell's bank.
-  Bits match(const Confirmations& input, const htm_flow::HTMLayerConfig& cfg, bool learn) {
+  Bits match(const Confirmations& input, const htm_flow::HTMLayerConfig& cfg, bool learn, bool update = true) {
     ++step;
     Bits votes(anchors.size());
     const int count = int(input.ids.size());
     if (count - input.errors > cfg.activation_threshold && !anchors.empty()) {
       tf::Taskflow tasks;
       tasks.for_each_index(0, int(anchors.size()), 1, [&](int k) {
-        votes[k] = learn ? support(anchors[k], input, cfg) : count;
+        votes[k] = learn ? support(anchors[k], input, cfg, update) : count;
       });
       htm_flow::layer_executor().run(tasks).wait();
     }

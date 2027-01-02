@@ -1,7 +1,7 @@
 // Compare the same HTM layers with and without a delayed active-cell input.
 // No sequence identity, position, boundary or expected outcome reaches a layer.
 #include <htm_flow/htm_layer.hpp>
-#include "successor_groups.hpp"
+#include "pool_replay.hpp"
 #include <algorithm>
 #include <iostream>
 #include <memory>
@@ -89,19 +89,14 @@ class Stack {
     if (!mode.empty() && !grouped && !secondary && !bus && !interleave && !log_overlap)
       throw std::invalid_argument("Unknown feedback trial");
     for (int i = 0; i < depth; ++i) {
-      htm_flow::HTMLayerConfig c;
+      auto c = trial::group_config(winners);
       c.num_column_rows = c.num_input_rows = c.pot_height = c.inhibition_height = 1;
       c.num_column_cols = c.inhibition_width = columns;
-      c.cells_per_column = 4;
       const int cells = columns * c.cells_per_column;
       const int forward = i ? cells : bits;
       c.num_input_cols = c.pot_width = forward + (reserve && i+1 < depth ? cells : 0);
-      c.desired_local_activity = c.max_synapses_per_segment = winners;
-      c.max_segments_per_cell = 6;
-      c.activation_threshold = c.min_num_syn_threshold = winners / 2;
       c.use_learning_context = c.unique_sequence_targets = true;
       c.temp_enabled = i > 0 && pool;
-      c.temp_spatial_permanence_inc = .12f;
       c.temp_prev_predict_proximal_scale = .5f;
       c.random_seed = seed + i;
       layers.push_back(std::make_unique<htm_flow::HTMLayer>(c));
@@ -307,6 +302,41 @@ void check_distal() {
   }
 }
 
+void check_evidence() {
+  trial::Transition layer(2);
+  const auto cfg = trial::group_config(2);
+  trial::ContextEvidence context(8);
+  trial::Transition observation(2);
+  auto test_context = [&](int source, bool present, bool accept) {
+    observation.advance({source, 0}, {0, 1}, {0, 0});
+    observation.advance({0, int(present)}, {0, 0}, {0, 0});
+    auto result = context.filter(observation, cfg);
+    if ((!result.ids.empty()) != accept || result.cells[4] != int(accept))
+      throw std::runtime_error("Incorrect contextual credit");
+  };
+  test_context(1, true, false);
+  test_context(2, false, false);
+  test_context(1, true, true);
+  test_context(2, true, false);
+  trial::CellEvidence cells(8);
+  layer.advance({1,0}, {1,1}, {0,0});
+  layer.advance({1,1}, {0,0}, {0,0});
+  if (layer.fresh.ids != Bits{4} || !cells.filter(layer, .12f).ids.empty())
+    throw std::runtime_error("Self-confirmation or continued win");
+  layer.advance({1,0}, {0,1}, {0,0});
+  layer.advance({1,0}, {0,1}, {0,0});
+  if (layer.failed != Bits{4}) throw std::runtime_error("Lost false prediction");
+  cells.filter(layer, .12f);
+  layer.advance({1,1}, {0,0}, {0,0});
+  if (!cells.filter(layer, .12f).ids.empty()) throw std::runtime_error("Ignored error");
+  layer.advance({1,0}, {0,1}, {0,0});
+  layer.advance({1,1}, {0,0}, {0,0});
+  if (cells.filter(layer, .12f).ids != Bits{4}) throw std::runtime_error("No recovery");
+  layer.advance({1,0}, {0,1}, {0,0});
+  layer.advance({1,15}, {0,0}, {0,1});
+  if (!layer.fresh.ids.empty() || layer.missed != 1) throw std::runtime_error("Burst got credit");
+}
+
 void check_groups() {
   htm_flow::HTMLayerConfig cfg;
   cfg.cells_per_column = 2;
@@ -326,11 +356,18 @@ void check_groups() {
         bank.finish(empty, 1)[0] != int(expected))
       throw std::runtime_error("Incorrect group support");
   };
+  // Read-only matches cannot create a group, even after repeated exposure.
+  for (int i = 0; i < 5; ++i) {
+    bank.finish(seed, 1);
+    if (bank.match(a, cfg, true, false)[0]) throw std::runtime_error("Unexpected learning");
+  }
   for (int i = 0; i < 3; ++i) {
     observe(a, false);
     observe(b, false);
   }
   // Training on the second group must preserve the first.
+  bank.finish(seed, 1);
+  if (!bank.match(a, cfg, true, false)[0]) throw std::runtime_error("Lost read-only match");
   observe(a, true);
   observe(b, true);
   auto ambiguous = a;
@@ -345,17 +382,24 @@ void check_groups() {
 } // namespace
 
 int main(int argc, char** argv) try {
+  if (argc == 5 && std::string(argv[1]) == "--replay")
+    return trial::replay(std::stoi(argv[2]), std::stoi(argv[3]), std::stoi(argv[4]));
   if (argc == 2 && std::string(argv[1]) == "--check") {
     check_wiring();
     check_distal();
     check_groups();
+    check_evidence();
     return 0;
   }
   const std::string mode = argc == 12 ? argv[11] : "";
   const bool staged = mode == "--staged";
+  const bool mixed = mode == "--mixed-trace" || mode == "--mixed-training";
+  const bool trace = mixed || mode == "--ordered-trace";
   if (argc != 11 && argc != 12) {
     std::cerr << "usage: htm_feedback_trace bits columns winners length patterns shared seed depth pooling links [--interleave|--persistent|--staged]\n"
                  "Unpadded trials (pooling 1, links -1): --fields, --rank, --bus, --held, --readout, --readout-bus, --scrambled, --scrambled-held, --loss, --groups, --carry, --groups-compete, --groups-bus, --carry-bus\n"
+                 "Full activity traces: --ordered-trace, --mixed-trace, --mixed-training\n"
+                 "Replay: htm_feedback_trace --replay columns winners seed < masks\n"
                  "links: -1 unpadded, 0 silent, 1 layer 2 to 1, 2 also layer 3 to 2\n";
     return 2;
   }
@@ -367,7 +411,7 @@ int main(int argc, char** argv) try {
       patterns % 2 || shared < 0 || shared > length-2 || depth < 2 || depth > 3 ||
       pool < 0 || pool > 1 || links < -1 || links >= depth) return 2;
 
-  Stack net(bits, columns, winners, seed, depth, pool, links, mode);
+  Stack net(bits, columns, winners, seed, depth, pool, links, trace ? "" : mode);
   std::mt19937 encode(seed), shuffle(seed+1);
   std::vector<Bits> tokens(patterns * length, Bits(bits));
   for (auto& token : tokens) {
@@ -376,19 +420,29 @@ int main(int argc, char** argv) try {
   }
   Bits order(patterns);
   std::iota(order.begin(), order.end(), 0);
+  // Mixed trials shuffle all presentations together within each window.
+  // Keep the original number of exposures to each pattern.
+  Bits block;
   for (int pass = 1; pass <= 220; ++pass) {
     if (pass == 201) {
       shuffle.seed(seed+2);
       std::iota(order.begin(), order.end(), 0);
     }
-    std::shuffle(order.begin(), order.end(), shuffle);
+    if (mixed && (pass <= 200 || mode != "--mixed-training")) {
+      if (pass == 1 || pass == 201) {
+        block.resize(patterns * (pass == 1 ? 200 : 20));
+        for (int k = 0; k < int(block.size()); ++k) block[k] = k % patterns;
+        std::shuffle(block.begin(), block.end(), shuffle);
+      }
+      std::copy_n(block.begin() + ((pass-1) % 200)*patterns, patterns, order.begin());
+    } else std::shuffle(order.begin(), order.end(), shuffle);
     for (int id : order) {
       for (int pos = 0; pos < length; ++pos) {
         const int origin = (pos > 0 && pos <= shared) ? id - id%2 : id;
         const int token = origin*length + pos;
         // The warm-up is an experiment schedule, never a sequence boundary cue.
         net.step(tokens[token], !staged || pass > 100);
-        if (pass >= 141) net.write(pass, id, pos, token);
+        if (trace || pass >= 141) net.write(pass, id, pos, token);
       }
     }
     if (pass >= 141) std::cout.flush();
