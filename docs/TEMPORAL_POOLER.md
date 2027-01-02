@@ -1,160 +1,126 @@
-# Temporal pooling in HTM Flow
+# Temporal pooling and prediction
 
-HTM Flow tries to represent a familiar sequence with some of the same
-columns as the input changes. The aim is to recognise the current
-sequence and anticipate what comes next from the active cells of a higher
-layer alone. A separate test uses cells in the predictive state.
+**Keep the separate layer 2 pool experimental.** It retains activity
+through changing inputs. It seldom identifies the correct ending before
+two sequences diverge. Tracking reliability per distal segment reduces
+carry-over but also loses correct forecasts.
 
-If you know Numenta's Temporal Memory, this repository calls that part
-**sequence memory**. The code calls the cells selected for learning
-**learning cells**. Temporal pooling is an additional learning rule in
-the same layer. It changes proximal and distal synapses. It does not
-produce a second output or advance time by a whole sequence.
+## What the layer learns
 
-## What would count as a prediction?
+The aim is to recognise a familiar sequence and anticipate its
+continuation from higher-layer active cells alone. A useful pool stays
+active while related inputs change and releases cells when an
+unrelated sequence starts. It must keep enough information to
+distinguish histories that share inputs.
 
-Consider a stream of inputs `A B C D E F`. The letters stand for different
-input SDRs. Suppose the following columns win after training:
+The [ordinary pooler](../src/temporal_pooler/temporal_pooler.cpp) changes
+connections in the layer. It produces no separate output. With distinct
+sequence targets enabled, the layer can strengthen proximal connections
+for a correctly predicted winner. A new confirmed winner can also
+learn active inputs on the following step if it then loses inhibition
+and the extension rate is enabled. A continuing win does not extend
+that opportunity. Distal pooling learns persistence from confirmed
+learning cells that continue without bursting.
 
-```text
-Input             A       B       C       D       E       F
-Active columns   1,4     1,7     1,8     2,5     2,6     2,9
-```
+Keeping old columns active can displace predicted features from the
+limited set of winners. A later input can then burst because its
+predicting context was lost. This is why the diagnostic keeps the
+pool separate from the ordinary competition.
 
-Column 1 represents something common to `A B C`. Column 2 does the same
-for `D E F`. The other columns still distinguish individual inputs.
-The layer receives no separator between C and D.
+## How the separate pool works
 
-After C, a cell in column 2 might be predictive. If column 2 distinguishes
-`D E F` from other possible sequences, that prediction tells us more than
-which columns will win for D. It does not tell us the order of E and F.
+Layer 1 learns sequences with temporal pooling disabled. Layer 2 runs
+ordinary pooling and also supplies cells to a separate output. Each
+cell in this output can learn several groups of confirmed lower-layer
+successors. A match can retain the cell. New confirmed layer 2 cells
+fill the remaining places up to the winner budget.
 
-For `1,4` followed by `1,7`, predicting only 7 covers the sole new
-feature. Column 1 can continue without a fresh forecast. Keep counting
-a burst on 1 if it persists. See [scoring](SEQUENCE_LEARNING.md).
+[Successor groups](../tools/diagnostics/successor_groups.hpp) count
+exactly predicted cells entering without a burst and deduct failed
+cell forecasts. Connected matches must exceed the activation threshold
+before learning. The learner receives a continuous stream with no
+sequence labels, positions, resets or end markers.
 
-Ask four questions.
+The separate output cannot displace a sensory winner or affect the
+next network step. Feedback remains a diagnostic. Applying an
+unreliable upper-layer forecast to a lower layer can suppress a correct
+local forecast and cause a burst.
 
-1. **Recognition:** After seeing `D E F`, can we identify it from the
-   columns that won more than once?
-2. **Prediction:** Before D, do the layer's predictive cells identify
-   those columns better than copying the current active columns?
-3. **Which cells made the prediction?** Would the same distal segments
-   still fire with only the cells that were active more than once in
-   `A B C` and are still active at C? If only cells specific to C suffice,
-   the test has not established that the pooled representation was needed.
+## Why unrelated inputs can stay together
 
-4. **Can current activity identify the continuation?** Freeze references
-   for the prefix and ending. Compare the active cells at C with each
-   set before D. A prefix match can suggest a learnt continuation.
-   Only a separate ending match demonstrates that the current activity
-   already resembles the later pool. Check against pooling off.
+A predictable transition can span two sequences that the evaluator
+treats as unrelated. Verify the presentation order before treating
+carry-over as a learning error. Conversely, an uncertain transition
+can be predicted correctly on one occasion. One such success says
+little about how reliable that connection is.
 
-The numbers above illustrate the idea. A real segment usually needs
-several connected synapses to fire. A column that was active at A and B
-but not C cannot supply current activity at C.
+We traced all layer 1 segments that predicted each destination and
+compared the connected synapses that fired before learning. Among
+19,588 false cell forecasts in the evaluation windows, the following
+counts overlap. Each row adds a stricter condition.
 
-## What happens on one timestep
+| Evidence also observed on a correct entry | False forecasts | Share |
+|---|---:|---:|
+| Same destination cell | 18,804 | 96.0% |
+| Same segment on that cell | 14,047 | 71.7% |
+| Same segment and firing synapses | 11,222 | 57.3% |
+| Only that segment fired for the cell on both occasions | 11,115 | 56.7% |
+| Same complete preceding active cells, with no bursts on either occasion | 9,680 | 49.4% |
 
-[`HTMLayer::step_once`](../src/htm_layer.cpp) processes one input at a time.
-Let `t` be the current timestep.
+Of the last group, 9,132 had a different next input from every
+matching correct observation. The other 548 also had a correct
+observation with the same next input. The active cells alone do not
+describe all network state. Synapse permanence and other predictions
+can still differ.
 
-1. The spatial pooler calculates overlap, selects active columns by
-   inhibition and updates their proximal synapses.
-2. [Sequence memory](../src/sequence_pooler/active_cells/active_cells.cpp)
-   selects active and learning cells. A newly active column uses predictions
-   made at `t-1`. If no cell predicted it, the column bursts. A column
-   that stays active carries its state forward, including a burst.
-3. [Prediction](../src/sequence_pooler/predict_cells/predict_cells.cpp)
-   tests each distal segment against the current cells. The layer uses
-   learning cells when `use_learning_context` is on, otherwise active cells.
-   A segment fires if the number of active connected synapses **exceeds**
-   `activation_threshold`. Its cell becomes predictive for `t+1`.
-4. [Sequence learning](../src/sequence_pooler/sequence_learning/sequence_learning.cpp)
-   updates distal synapses using the outcome of earlier predictions.
-5. [Temporal pooling](../src/temporal_pooler/temporal_pooler.cpp), if
-   enabled, updates distal and then proximal synapses. These updates
-   affect later steps. They cannot change the winners or predictions
-   already recorded at `t`.
+Inside sequences, 6,899 of 11,130 false forecasts shared the same
+firing synapses with a correct entry. The problem therefore extends
+beyond sequence boundaries. These are retrospective comparisons.
+A correct observation may come after the error.
 
-In a [stack of layers](../src/htm_region.cpp), the next layer receives
-the current active cells on every step. It does not receive a list of
-columns accumulated over a sequence. The layer does not need pattern
-lengths or markers between sequences.
+## Does tracking reliability help?
 
-### Which cells supply context?
+The online trial keeps a balance for each forecasting segment.
+A confirmed entry moves it towards +1. A failed forecast moves it
+towards −1. A continued win or burst supplies no credit. The update
+weight is the existing temporal learning increment. The pool reads
+the old balance before updating it. A positive balance on any
+contributing segment allows one confirmation for that cell.
 
-A newly active column can have several correctly predicted cells.
-They all become active and enter the learning state. A burst also
-activates several cells, but the layer selects just one learning cell.
+| Layer 2 measure | Original pool | Per cell | Per segment |
+|---|---:|---:|---:|
+| Switches retaining cells out of 981 | 89 | 36 | 61 |
+| Current cells also present on both prior steps | 39.43% | 39.53% | 39.15% |
+| Empty outputs out of 13,040 | 1,513 | 1,537 | 1,539 |
+| Correct context out of 1,200 | 553 | 537 | 546 |
+| Correct ending forecast | 144 | 124 | 118 |
+| Ending recognised after arrival | 816 | 782 | 786 |
+| Correct context, forecast and subsequent recognition | 105 | 93 | 99 |
+| All three correct at the midpoint | 439 | 444 | 437 |
 
+The segment check reduced carry-over in nine runs, increased it in
+one and left it unchanged in seven. Complete forecasts improved in two
+runs and declined in four. The midpoint covers a different suffix.
+Neither measurement demonstrates prediction of an independently
+selected next sequence.
 
-A matching segment takes priority. Otherwise sequence memory prefers an
-unused cell. When all cells have a sequence claim, the experimental
-allocator can put a new segment on a cell with spare capacity.
+Ordinary layer 2 entry precision was 75.48% and recall was 86.34%.
+Of 99,160 winning columns inside sequences, 14,387 burst. Of these,
+11,421 were new bursts. The passive comparisons use identical activity.
+They cannot tell us whether introducing feedback would increase bursts.
 
-With both learning context and distinct targets enabled, count exact
-predecessor cells on each sequence segment. Estimate the expected count
-as the fraction of cells learning on the previous step times the maximum
-segment width. Compare the observed count to this estimate using a
-Chernoff upper bound for uniform random sampling. Require the bound to
-be less than one divided by the number of slots in the column. Full cells remain eligible. The usual replacement rule chooses a slot. If cells
-tie or no cell qualifies, use the normal allocation rule.
+## Engineering decision
 
-This is a heuristic. Correlated inputs violate the random sampling model.
-The estimate affects allocation during a burst. It cannot fire a segment.
+Keep reliability checks out of the default learning path. A segment
+score can distinguish two segments on a cell. It cannot select two
+different outcomes when the same evidence reaches the same segment.
 
-### How sequence memory competes with pooling
+Trace back from those collisions to the earliest step where the
+histories still differed. Check sensory winners, learning cells and
+the sources that the segment could have connected to. If the history
+was available, investigate why learning discarded it. If no prior
+evidence distinguishes the outcomes, measure the ambiguity before
+allocating more cells.
 
-Both use the same slots. On the distinct-target path, sequence memory
-prefers a genuinely empty slot within the chosen cell. A slot with live
-synapses and no sequence claim may already predict a pool. If that slot
-has fired, compare every slot in the cell by the later of its sequence
-claim and last firing. Recycle the oldest, retaining the original choice
-on ties. This lets a stale sequence claim give way to a new sequence
-while a more recent pool survives. It also allows an older pool to be
-replaced. A slot that never fired has no such protection. If every slot
-is sequence-owned the existing sequence timestamp rule still applies.
-
-A firing records activity, including false predictions. It does not
-establish correctness or identify which version of a slot fired. These
-heuristics reduce some conflicts but cannot guarantee retention. See the
-[allocation tests](../test/unit/test_context_allocation.cpp).
-
-
-## Learning persistence
-
-With distinct targets enabled, store the learning cells that were correctly
-predicted and did not burst. On the next step, only a cell that continues
-learning without bursting can learn a pooling segment from that group.
-The cell itself can be among the targets. Discard the group after this
-step. Do not fill unused slots with targets from unrelated steps.
-
-This rule needs an observed continuation. It cannot start a pool on
-completely disjoint winners by itself. The proximal rule below can change
-which columns win. The legacy path still uses recent learning entries.
-
-### Proximal synapses: let the column win for C
-
-For successive inputs B and C, `update_proximal()` uses the prediction
-made **after B**, before seeing C.
-The default update strengthens active bits of C in two cases.
-
-- **Predicted and won:** If a predicted cell is active without a burst,
-  strengthen the input the column already won for.
-- **Predicted but lost:** Strengthen the input even though the column
-  lost inhibition. After enough repetitions the column may win for C as
-  well as B. The increase is halved unless a correctly predicted cell in
-  that column became newly active at B.
-
-Each column gets at most one such increase per step, even if several
-cells predicted it. A prediction made after C is for the following input.
-It cannot justify learning C.
-
-
-## Testing
-
-Use the [generated stream diagnostic](../tools/diagnostics/generated_stream.cpp)
-for direct column input. See [results and limitations](GENERATED_STREAMS.md).
-Run the layer integration and continuous replay tests separately to measure
-winner retention and separation after inhibition.
+See [validation and limits](GENERATED_STREAMS.md) for the measurement
+method and [sequence memory](SEQUENCE_LEARNING.md) for the update order.

@@ -1,7 +1,0 @@
-width different_endings original_hits alternate_hits wrong_ending identical_pairs
-3 1 60 60 120 20
-3 0 60 60 0 20
-5 1 100 100 200 20
-5 0 100 100 0 20
-9 1 180 180 360 20
-9 0 180 180 0 20

@@ -65,7 +65,7 @@ def judge(t, refs, label, steps, fork, prefix):
         t[prefix+key] += int(value)
 
 
-def presentations(path, cfg):
+def presentations(path, cfg, modes=MODES):
     _, _, _, length, count, shared, _ = cfg
     totals = [Counter(), Counter()]
     with path.open() as trace, path.with_suffix(".out").open() as outputs:
@@ -75,7 +75,7 @@ def presentations(path, cfg):
             for p in range(length):
                 lo, hi, result = next(rows, []), next(rows, []), outputs.readline().split()
                 if (lo[:4] != hi[:4] or lo[4:5] != ["1"] or hi[4:5] != ["2"]
-                        or len(result) != 6+len(MODES)):
+                        or len(result) != 6+len(modes)):
                     raise ValueError("Misaligned network and pool traces")
                 epoch, j, pos, token = map(int, lo[:4])
                 origin = j-j%2 if 0 < p <= shared else j
@@ -101,16 +101,16 @@ def sensory_state(lo):
     return tuple(active)
 
 
-def score(path, tag, events=None):
+def score(path, tag, events=None, modes=MODES):
     cfg = STREAMS[tag]
     _, columns, capacity, length, _, shared, _ = cfg
     native = Counter()
-    stats = {mode: Counter() for mode in MODES}
-    refs = {mode: {} for mode in MODES}
-    previous = {mode: set() for mode in MODES}
+    stats = {mode: Counter() for mode in modes}
+    refs = {mode: {} for mode in modes}
+    previous = {mode: set() for mode in modes}
     last = prior = state = None
     outcomes = defaultdict(Counter)
-    for index, (epoch, label, rows) in enumerate(presentations(path, cfg), 1):
+    for index, (epoch, label, rows) in enumerate(presentations(path, cfg, modes), 1):
         for p, (lo, hi, result) in enumerate(rows):
             token = int(lo[3])
             if epoch <= 200:
@@ -134,7 +134,7 @@ def score(path, tag, events=None):
                               added=len(added), new_bursts=len(added & now.bursts),
                               hits=len(added & prior.forecast), false=len(prior.forecast-now.winners))
             prior = now
-        for k, mode in enumerate(MODES):
+        for k, mode in enumerate(modes):
             t, steps = stats[mode], []
             for p, (_, _, result) in enumerate(rows):
                 old = previous[mode]

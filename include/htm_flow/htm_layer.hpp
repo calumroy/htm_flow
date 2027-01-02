@@ -125,6 +125,12 @@ public:
   /// Get active-segment timestamps from the predict-cells stage.
   const std::vector<int>& active_segments_time() const { return predict_cells_calc_.get_active_segs_time(); }
 
+  /// Connected synapses that fired at prediction time, before learning.
+  /// Packed by flat segment index, then by 64-bit word within the segment.
+  const std::vector<std::uint64_t>& prediction_synapse_bits() const {
+    return predict_cells_calc_.get_current_active_segment_syn_bits();
+  }
+
   /// A negative stamp means sequence memory has not claimed this segment.
   const std::vector<int>& sequence_segments_time() const { return active_cells_calc_.get_learn_segs_time(); }
 

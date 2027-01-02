@@ -162,14 +162,65 @@ class ContextEvidence {
   }
 };
 
+// One balance per segment. Every forecasting segment observes the outcome,
+// but a destination can contribute at most one confirmation to the pool.
+class SegmentEvidence {
+  std::vector<float> scores;
+  std::vector<Bits> causes;
+  Bits touched, edited;
+  int slots;
+ public:
+  SegmentEvidence(int cells, int capacity)
+      : scores(cells*capacity), causes(cells), slots(capacity) {}
+
+  void record(const Bits& fired, const Bits& growth) {
+    for (int i : fired) {
+      auto& cell = causes.at(i / slots);
+      if (i < 0 || std::find(cell.begin(), cell.end(), i) != cell.end())
+        throw std::runtime_error("Invalid forecasting segment");
+      if (cell.empty()) touched.push_back(i / slots);
+      cell.push_back(i);
+    }
+    edited = growth;
+  }
+
+  Confirmations filter(const Transition& lower, float rate) {
+    Confirmations result;
+    result.errors = lower.fresh.errors;
+    result.cells = lower.fresh.cells;
+    auto update = [&](int cell, float outcome) {
+      if (causes[cell].empty()) throw std::runtime_error("Missing forecast evidence");
+      bool trusted = false;
+      for (int slot : causes[cell]) {
+        trusted |= scores[slot] > 0;
+        scores[slot] += rate * (outcome - scores[slot]);
+      }
+      return trusted;
+    };
+    for (int cell : lower.fresh.ids) {
+      if (update(cell, 1.f)) result.ids.push_back(cell);
+      else result.cells[cell] = 0;
+    }
+    for (int cell : lower.failed) update(cell, -1.f);
+    // Growth follows prediction. Resolve the old prediction first, then
+    // retire the slot even when the update only proposed partial growth.
+    for (int slot : edited) scores.at(slot) = 0;
+    for (int cell : touched) causes[cell].clear();
+    touched.clear();
+    edited.clear();
+    return result;
+  }
+};
+
 // Each bank sees the same evidence at the same instant. The controls
 // distinguish rejecting a continuation from refusing to learn it.
-inline int replay(int columns, int winners, int seed) {
+inline int replay(int columns, int winners, int seed, bool segments = false) {
   if (winners < 2 || columns < winners) throw std::invalid_argument("Invalid dimensions");
   const auto cfg = group_config(winners);
   Transition lower(columns), upper(columns);
   SuccessorGroups original(columns*4, seed+1), misses = original, agreement = original,
                   credit = original, history = original, selective = original, contextual = original;
+  SegmentEvidence evidence(columns*4, cfg.max_segments_per_cell);
   ContextEvidence context(columns*4);
   CellEvidence cells(columns*4);
   Reliability reliability(columns);
@@ -216,6 +267,23 @@ inline int replay(int columns, int winners, int seed) {
     std::cout << lower.fresh.ids.size() << ' ' << lower.fresh.errors << ' ' << lower.missed
               << ' ' << upper.fresh.ids.size() << ' ' << upper.fresh.errors << ' ' << upper.missed;
     emit(original, lower.fresh, true);
+    if (segments) {
+      emit(selective, cells.filter(lower, cfg.temp_spatial_permanence_inc), true);
+      emit(contextual, evidence.filter(lower, cfg.temp_spatial_permanence_inc), true);
+      // Read the current forecast only after resolving the previous one.
+      if (!std::getline(std::cin, line)) throw std::runtime_error("Missing segment trace");
+      std::istringstream ids(line);
+      Bits fired, growth;
+      int id;
+      while (ids >> id) {
+        if (id >= 0) fired.push_back(id);
+        else growth.push_back(-(id+1));
+      }
+      if (!ids.eof()) throw std::runtime_error("Invalid segment trace");
+      evidence.record(fired, growth);
+      std::cout << '\n';
+      continue;
+    }
     auto stricter = lower.fresh;
     stricter.errors += lower.missed;
     emit(misses, stricter, true);

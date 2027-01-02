@@ -188,6 +188,31 @@ class Stack {
 
   const htm_flow::HTMLayer& layer(int i) const { return *layers.at(i); }
 
+  // Keep forecast-time evidence separate from the labelled activity trace.
+  // The growth timestamp is written after prediction. Even a partial refresh
+  // invalidates history for future uses of the slot in the conservative audit.
+  void write_segments(std::ostream& out) const {
+    const auto& layer = *layers.front();
+    const auto& synapses = layer.prediction_synapse_bits();
+    const auto& updates = layer.sequence_segments_time();
+    const int words = (layer.config().max_synapses_per_segment + 63) / 64;
+    const auto& pred = layer.predict_cells_time();
+    const int t = layer.timestep();
+    out << t;
+    for (int i = 0; i < int(updates.size()); ++i) {
+      const int cell = i / layer.config().max_segments_per_cell;
+      if (pred[2*cell] == t || pred[2*cell+1] == t) {
+        const auto bits = synapses.begin() + i*words;
+        if (std::any_of(bits, bits+words, [](auto w) { return w != 0; })) {
+          out << ' ' << i;
+          for (int w = 0; w < words; ++w) out << ',' << bits[w];
+        }
+      }
+      if (updates[i] == t) out << " !" << i;
+    }
+    out << '\n';
+  }
+
   void write(int pass, int label, int pos, int token) const {
     for (int i = 0; i < int(layers.size()); ++i) {
       const auto& layer = *layers[i];
@@ -304,6 +329,22 @@ void check_distal() {
 
 void check_evidence() {
   trial::Transition layer(2);
+  trial::SegmentEvidence segment(8, 2);
+  trial::Transition entry(2);
+  auto check = [&](Bits ids, bool hit, bool accepted, Bits growth = {}) {
+    segment.record(ids, growth);
+    entry.advance({1,0}, {0,1}, {0,0});
+    entry.advance({0,int(hit)}, {0,0}, {0,0});
+    auto got = segment.filter(entry, .12f);
+    if (got.ids != (accepted ? Bits{4} : Bits{}) || got.cells[4] != int(accepted))
+      throw std::runtime_error("Incorrect segment credit");
+  };
+  check({8}, true, false);
+  check({9}, false, false);
+  check({8,9}, true, true);
+  check({8,9}, true, true, {8});
+  check({8}, true, false);
+  check({9}, true, true);
   const auto cfg = trial::group_config(2);
   trial::ContextEvidence context(8);
   trial::Transition observation(2);
@@ -382,6 +423,8 @@ void check_groups() {
 } // namespace
 
 int main(int argc, char** argv) try {
+  if (argc == 5 && std::string(argv[1]) == "--segment-replay")
+    return trial::replay(std::stoi(argv[2]), std::stoi(argv[3]), std::stoi(argv[4]), true);
   if (argc == 5 && std::string(argv[1]) == "--replay")
     return trial::replay(std::stoi(argv[2]), std::stoi(argv[3]), std::stoi(argv[4]));
   if (argc == 2 && std::string(argv[1]) == "--check") {
@@ -391,14 +434,15 @@ int main(int argc, char** argv) try {
     check_evidence();
     return 0;
   }
-  const std::string mode = argc == 12 ? argv[11] : "";
+  const bool segments = argc == 13 && std::string(argv[12]) == "--segments";
+  const std::string mode = argc == 12 || segments ? argv[11] : "";
   const bool staged = mode == "--staged";
   const bool mixed = mode == "--mixed-trace" || mode == "--mixed-training";
   const bool trace = mixed || mode == "--ordered-trace";
-  if (argc != 11 && argc != 12) {
+  if (argc != 11 && argc != 12 && !(segments && trace)) {
     std::cerr << "usage: htm_feedback_trace bits columns winners length patterns shared seed depth pooling links [--interleave|--persistent|--staged]\n"
                  "Unpadded trials (pooling 1, links -1): --fields, --rank, --bus, --held, --readout, --readout-bus, --scrambled, --scrambled-held, --loss, --groups, --carry, --groups-compete, --groups-bus, --carry-bus\n"
-                 "Full activity traces: --ordered-trace, --mixed-trace, --mixed-training\n"
+                 "Full activity traces: --ordered-trace, --mixed-trace, --mixed-training [--segments]\n"
                  "Replay: htm_feedback_trace --replay columns winners seed < masks\n"
                  "links: -1 unpadded, 0 silent, 1 layer 2 to 1, 2 also layer 3 to 2\n";
     return 2;
@@ -442,6 +486,7 @@ int main(int argc, char** argv) try {
         const int token = origin*length + pos;
         // The warm-up is an experiment schedule, never a sequence boundary cue.
         net.step(tokens[token], !staged || pass > 100);
+        if (segments) net.write_segments(std::cerr);
         if (trace || pass >= 141) net.write(pass, id, pos, token);
       }
     }
