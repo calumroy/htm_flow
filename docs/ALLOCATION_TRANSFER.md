@@ -6,8 +6,9 @@ recall in the upper layer when two paths needed different continuations.
 The rule that helped most on text also made the network worse at predicting
 a common continuation.
 
-2 January 2027. Engine `e48b4c0`, chat `51d27f8`. These were live experiments
-in separate builds. The production learner and its settings have not changed.
+The trials ran in separate builds. The production learner and its settings
+are unchanged. The [layer 2 trace](UPPER_PREDICTION.md) explains how a
+lower-layer change led to forecasts for both endings.
 
 ## Example: two machines reach the same state
 
@@ -223,12 +224,11 @@ particular distinction predicts a different future. They use local
 overlap, capacity or previous success as substitutes. None warrants a
 default change.
 
-Next, hold the upper learner fixed and trace the first different lower
-learning cell in the paired tests. Check whether the new cell stays
-consistent when the same path returns, whether it changes the upper
-winners, and which upper segment first loses or gains support. Compare
-against common endings. Use this comparison only for diagnosis. Do not
-give a lower cell the expected ending or a global error signal.
+The [paired replay](UPPER_PREDICTION.md) found that the lower layer
+repeated its active cells more often while the upper layer repeated
+them less often. Some segments for the other ending still received
+enough shared inputs to fire. Test whether individual sources reliably
+distinguish correct forecasts from false ones before changing allocation.
 
 ## Repeat the diagnostics
 

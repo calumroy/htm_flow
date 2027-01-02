@@ -1,0 +1,172 @@
+--- a/include/htm_flow/htm_layer.hpp
++++ b/include/htm_flow/htm_layer.hpp
+@@ -113,6 +113,9 @@
+                           const std::vector<int>& distal_support);
+   const std::vector<float>& overlap_scores() const { return col_overlap_grid_; }
+ 
++  bool trace_allocation = false;
++  void protect_recent() { active_cells_calc_.protect_recent(); }
++
+   /// Get active column indices (sparse).
+   const std::vector<int>& active_column_indices() const { return active_col_indices_; }
+ 
+--- a/include/htm_flow/sequence_pooler/active_cells.hpp
++++ b/include/htm_flow/sequence_pooler/active_cells.hpp
+@@ -330,6 +330,13 @@
+                                       DistalSynapse* out_new_syn) const;
+ 
+   Config cfg_;
++  std::vector<int> confirmed_;
++  std::vector<int> allocated_;
++  bool protect_ = false;
++public:
++  void protect_recent() { protect_ = true; }
++  const std::vector<int>& allocated() const { return allocated_; }
++private:
+ 
+   // Previous timestep active-columns bitfield (0/1), as produced by inhibition.
+   std::vector<uint8_t> prev_active_cols_; // shape: (num_columns)
+--- a/src/htm_layer.cpp
++++ b/src/htm_layer.cpp
+@@ -1,4 +1,6 @@
+ #include <htm_flow/htm_layer.hpp>
++#include <sstream>
++#include <iostream>
+ 
+ #include <algorithm>
+ #include <cstddef>
+@@ -557,6 +559,26 @@
+   const auto& context = cfg_.use_learning_context ? active_cells_calc_.get_learn_cells_time()
+                                                    : active_cells_calc_.get_active_cells_time();
+   predict_cells_calc_.calculate_predict_cells(timestep_, context, distal_synapses_, distal_support);
++  if (trace_allocation) {
++    std::ostringstream row;
++    row << timestep_;
++    for (const auto& cell : active_cells_calc_.get_current_learn_cells_list())
++      row << " L" << cell.first*cfg_.cells_per_column+cell.second;
++    for (int k : active_cells_calc_.allocated()) if (k >= 0) row << " A" << k;
++    const int words = predict_cells_calc_.synapse_words_per_segment();
++    const auto& bits = prediction_synapse_bits();
++    for (int slot = 0; slot < int(active_segments_time().size()); ++slot) {
++      if (sequence_segments_time()[slot] == timestep_) row << " G" << slot;
++      if (active_segments_time()[slot] != timestep_) continue;
++      row << " S" << slot;
++      for (int j = 0; j < cfg_.max_synapses_per_segment; ++j) {
++        if (!(bits[slot*words+j/64] & (std::uint64_t{1} << (j%64)))) continue;
++        const auto& s = distal_synapses_[slot*cfg_.max_synapses_per_segment+j];
++        row << ',' << s.target_col*cfg_.cells_per_column+s.target_cell;
++      }
++    }
++    std::cerr << row.str() << '\n';
++  }
+   if (cfg_.log_timings) {
+     STOP_STOPWATCH();
+     PRINT_ELAPSED_TIME();
+--- a/src/sequence_pooler/active_cells/active_cells.cpp
++++ b/src/sequence_pooler/active_cells/active_cells.cpp
+@@ -36,6 +36,8 @@
+   assert(cfg_.num_columns > 0);
+   assert(cfg_.cells_per_column > 0);
+ 
++  confirmed_.assign(cfg.num_columns * cfg.cells_per_column * cfg.max_segments_per_cell, -1);
++  allocated_.assign(cfg.num_columns, -1);
+   prev_active_cols_.assign(cfg_.num_columns, 0);
+   burst_cols_time_.assign(cfg_.num_columns * 2, -1);
+   active_cells_time_.assign(cfg_.num_columns * cfg_.cells_per_column * 2, -1);
+@@ -397,6 +399,11 @@
+   // If the selected slot has fired for pooling, compare the last use of
+   // both kinds of segments within this cell. Empty slots still win first.
+   const int base = idx_cell_seg(origin_col, cell_least_used_seg, 0);
++  if (protect_ && fewest_segs == cfg_.max_segments_per_cell && !prev_learn_cells_list_.empty()) {
++    auto last = [&](int j) { return std::max(confirmed_[base+j], learn_segs_time_[base+j]); };
++    for (int j = 0; j < cfg_.max_segments_per_cell; ++j)
++      if (last(j) < last(seg_least_used)) seg_least_used = j;
++  }
+   const int candidate = base + seg_least_used;
+   if (cfg_.unique_sequence_targets && learn_segs_time_[candidate] < 0 &&
+       active_segs_time[candidate] >= 0 && !slot_empty(distal_synapses, candidate)) {
+@@ -592,6 +599,7 @@
+   // Take a snapshot before parallel tasks write this step's cell timestamps.
+   previous_context_ = cfg_.use_learning_context ? learn_cells_time_ : active_cells_time_;
+   prev_learn_cells_list_ = current_learn_cells_list_;
++  std::fill(allocated_.begin(), allocated_.end(), -1);
+   current_active_cells_list_.clear();
+   current_learn_cells_list_.clear();
+ 
+@@ -646,6 +654,17 @@
+           for (int i = 0; i < cfg_.cells_per_column; ++i) {
+             if (check_cell_predicting(predict_cells_time, c, i, time_step - 1) &&
+                 check_cell_has_sequence_seg(active_segs_time, c, i, time_step - 1)) {
++              if (protect_) {
++                int slot = -1;
++                for (int j = 0; j < cfg_.max_segments_per_cell; ++j) {
++                  const int k = idx_cell_seg(c, i, j);
++                  if (active_segs_time[k] != time_step - 1) continue;
++                  if (slot >= 0) { slot = -1; break; }
++                  slot = k;
++                }
++                if (slot >= 0 && learn_segs_time_[slot] < time_step - 1)
++                  confirmed_[slot] = time_step;
++              }
+               active_cell_chosen = true;
+               set_active_cell(c, i, time_step);
+               learning_cell_chosen = true;
+@@ -669,6 +688,10 @@
+             // If false, a new segment should be created (overwrite the least-used segment).
+             const auto [cell, seg, match_found] =
+                 get_best_matching_cell(distal_synapses, active_segs_time, c, time_step);
++            if (!match_found) {
++              allocated_[c] = idx_cell_seg(c, cell, seg);
++              confirmed_[allocated_[c]] = -1;
++            }
+             set_learn_cell(c, cell, time_step);
+ 
+             const int flat = c * cfg_.cells_per_column + cell;
+--- a/tools/diagnostics/feedback_trace.cpp
++++ b/tools/diagnostics/feedback_trace.cpp
+@@ -195,6 +195,18 @@
+   // Keep forecast-time evidence separate from the labelled activity trace.
+   // The growth timestamp is written after prediction. Even a partial refresh
+   // invalidates history for future uses of the slot in the conservative audit.
++  void replay_upper(const Bits& lower) {
++    outputs[0] = lower;
++    layers[1]->set_input(lower);
++    layers[1]->step();
++    outputs[1] = layers[1]->output();
++  }
++
++  void trace_pair(bool protect) {
++    for (auto& layer : layers) layer->trace_allocation = true;
++    if (protect) layers.front()->protect_recent();
++  }
++
+   void write_segments(std::ostream& out) const {
+     const auto& layer = *layers.front();
+     const auto& synapses = layer.prediction_synapse_bits();
+@@ -427,19 +439,23 @@
+ } // namespace
+ 
+ int main(int argc, char** argv) try {
+-  if (argc == 7 && std::string(argv[1]) == "--input-trace") {
++  const bool replay = argc == 7 && std::string(argv[1]) == "--upper-trace";
++  if (argc == 7 && (replay || std::string(argv[1]) == "--input-trace" ||
++                    std::string(argv[1]) == "--protect-trace")) {
+     const int bits = std::stoi(argv[2]), columns = std::stoi(argv[3]);
+     const int winners = std::stoi(argv[4]), seed = std::stoi(argv[5]), pool = std::stoi(argv[6]);
+     if (bits < 1 || winners < 2 || columns < winners || pool < 0 || pool > 1) return 2;
+     Stack net(bits, columns, winners, seed, 2, pool, -1);
+-    Bits input(bits);
++    net.trace_pair(std::string(argv[1]) == "--protect-trace");
++    Bits input(replay ? 4*columns : bits);
+     int step = 0;
+     std::string row;
+     while (std::getline(std::cin, row)) {
+       if (row.size() != input.size() || row.find_first_not_of("01") != std::string::npos)
+         throw std::invalid_argument("Expected one fixed-width binary input per line");
+       std::transform(row.begin(), row.end(), input.begin(), [](char bit) { return bit - '0'; });
+-      net.step(input);
++      if (replay) net.replay_upper(input);
++      else net.step(input);
+       net.write(0, 0, ++step, 0);
+     }
+     return step > 0 ? 0 : 2;
